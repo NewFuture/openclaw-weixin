@@ -18,6 +18,7 @@ import { buildWeixinInboundDedupeKey } from "./inbound-dedupe.js";
  * lookup; a disk-backed file per account ensures tokens survive gateway restarts.
  */
 const contextTokenStore = new Map<string, string>();
+const failedContextTokenClears = new Set<string>();
 
 function contextTokenKey(accountId: string, userId: string): string {
   // OpenClaw lowercases peer IDs before outbound lookup, while getUpdates can
@@ -37,6 +38,10 @@ function formatContextTokenStoreError(err: unknown): string {
   return `${redactError(err)} at <state-file>`;
 }
 
+function isMissingContextTokenFile(err: unknown): boolean {
+  return typeof err === "object" && err !== null && "code" in err && err.code === "ENOENT";
+}
+
 /** Persist all context tokens for a given account to disk. */
 function persistContextTokens(accountId: string): void {
   const prefix = `${accountId}:`;
@@ -51,6 +56,7 @@ function persistContextTokens(accountId: string): void {
     const dir = path.dirname(filePath);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(filePath, JSON.stringify(tokens, null, 0), "utf-8");
+    failedContextTokenClears.delete(accountId);
   } catch (err) {
     logger.warn(`persistContextTokens: failed to write account-scoped state: ${formatContextTokenStoreError(err)}`);
   }
@@ -61,20 +67,30 @@ function persistContextTokens(accountId: string): void {
  * Called once during gateway startAccount to survive restarts.
  */
 export function restoreContextTokens(accountId: string): void {
+  loadContextTokens(accountId, { preserveCached: false });
+}
+
+function loadContextTokens(accountId: string, { preserveCached }: { preserveCached: boolean }): void {
+  // An unsuccessful unlink must not let a later read resurrect cleared tokens.
+  if (failedContextTokenClears.has(accountId)) return;
   const filePath = resolveContextTokenFilePath(accountId);
   try {
-    if (!fs.existsSync(filePath)) return;
-    const raw = fs.readFileSync(filePath, "utf-8");
-    const tokens = JSON.parse(raw) as Record<string, string>;
-    let count = 0;
+    const tokens: unknown = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+    if (!tokens || typeof tokens !== "object" || Array.isArray(tokens)) {
+      throw new TypeError("expected a context token object");
+    }
+
+    const restored = new Map<string, string>();
     for (const [userId, token] of Object.entries(tokens)) {
       if (typeof token === "string" && token) {
-        contextTokenStore.set(contextTokenKey(accountId, userId), token);
-        count++;
+        const key = contextTokenKey(accountId, userId);
+        if (!preserveCached || !contextTokenStore.has(key)) restored.set(key, token);
       }
     }
-    logger.info(`restoreContextTokens: restored ${count} account-scoped tokens`);
+    for (const [key, token] of restored) contextTokenStore.set(key, token);
+    if (restored.size > 0) logger.info(`restoreContextTokens: restored ${restored.size} account-scoped tokens`);
   } catch (err) {
+    if (isMissingContextTokenFile(err)) return;
     logger.warn(`restoreContextTokens: failed to read account-scoped state: ${formatContextTokenStoreError(err)}`);
   }
 }
@@ -89,12 +105,17 @@ export function clearContextTokensForAccount(accountId: string): void {
   }
   const filePath = resolveContextTokenFilePath(accountId);
   try {
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    fs.unlinkSync(filePath);
   } catch (err) {
-    logger.warn(
-      `clearContextTokensForAccount: failed to remove account-scoped state: ${formatContextTokenStoreError(err)}`,
-    );
+    if (!isMissingContextTokenFile(err)) {
+      failedContextTokenClears.add(accountId);
+      logger.warn(
+        `clearContextTokensForAccount: failed to remove account-scoped state: ${formatContextTokenStoreError(err)}`,
+      );
+      return;
+    }
   }
+  failedContextTokenClears.delete(accountId);
   logger.info("clearContextTokensForAccount: cleared account-scoped tokens");
 }
 
@@ -106,9 +127,10 @@ export function setContextToken(accountId: string, userId: string, token: string
   persistContextTokens(accountId);
 }
 
-/** Retrieve the cached context token for a given account+user pair. */
+/** Retrieve an account-scoped token even in a process that has not started the gateway. */
 export function getContextToken(accountId: string, userId: string): string | undefined {
   const k = contextTokenKey(accountId, userId);
+  if (!contextTokenStore.has(k)) loadContextTokens(accountId, { preserveCached: true });
   const val = contextTokenStore.get(k);
   logger.debug(`getContextToken: found=${val !== undefined} storeSize=${contextTokenStore.size}`);
   return val;
@@ -123,7 +145,7 @@ export function getContextToken(accountId: string, userId: string): string | und
  * detect ambiguity when multiple accounts have sessions with the same user.
  */
 export function findAccountIdsByContextToken(accountIds: string[], userId: string): string[] {
-  return accountIds.filter((id) => contextTokenStore.has(contextTokenKey(id, userId)));
+  return accountIds.filter((id) => getContextToken(id, userId) !== undefined);
 }
 
 // ---------------------------------------------------------------------------

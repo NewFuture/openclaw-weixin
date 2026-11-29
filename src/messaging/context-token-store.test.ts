@@ -69,29 +69,84 @@ describe("context-token-store", () => {
     });
   });
 
-  it("restores a mixed-case token for lowercase lookup after a fresh module load", async () => {
+  it("loads a persisted token after a fresh module load without gateway startup", async () => {
     const firstStore = await loadStore();
     firstStore.setContextToken("account-restart", "User-Restart@im.wechat", "token-persisted");
 
     vi.resetModules();
     const restartedStore = await loadStore();
-    expect(restartedStore.getContextToken("account-restart", "user-restart@im.wechat")).toBeUndefined();
-
-    restartedStore.restoreContextTokens("account-restart");
 
     expect(restartedStore.getContextToken("account-restart", "user-restart@im.wechat")).toBe("token-persisted");
     const logs = [...mocks.logger.debug.mock.calls, ...mocks.logger.info.mock.calls].flat().join(" ");
     expect(logs).not.toContain("account-restart");
     expect(logs).not.toContain("User-Restart@im.wechat");
+    expect(logs).not.toContain("token-persisted");
   });
 
-  it("restores legacy persisted mixed-case keys", async () => {
-    writeAccountFile("account-legacy", { "User-Legacy@im.wechat": "token-legacy" });
+  it.each(["startup", "on demand"])("restores legacy mixed-case keys %s", async (mode) => {
+    writeAccountFile("account-legacy", {
+      "User-Legacy@im.wechat": "token-old",
+      "USER-LEGACY@im.wechat": "token-legacy",
+    });
     const store = await loadStore();
 
-    store.restoreContextTokens("account-legacy");
+    if (mode === "startup") {
+      store.restoreContextTokens("account-legacy");
+      fs.unlinkSync(accountFilePath("account-legacy"));
+    }
 
     expect(store.getContextToken("account-legacy", "user-legacy@im.wechat")).toBe("token-legacy");
+  });
+
+  it("uses the only eligible persisted token for a cold outbound send", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}"));
+    const { registerWeixinAccountId, saveWeixinAccount } = await import("../auth/accounts.js");
+    for (const id of ["account-a", "account-b"]) {
+      registerWeixinAccountId(id);
+      saveWeixinAccount(id, { token: `bot-token-${id}`, baseUrl: "https://api.example.test" });
+    }
+    writeAccountFile("account-a", { "other-user@im.wechat": "context-a" });
+    writeAccountFile("account-b", { "User-Test@im.wechat": "context-b" });
+    const { weixinPlugin } = await import("../channel.js");
+    const sendText = weixinPlugin.outbound?.sendText;
+    if (!sendText) throw new Error("Weixin outbound.sendText is missing");
+    const to = "user-test@im.wechat";
+
+    await expect(sendText({ cfg: {}, to, text: "hello" })).resolves.toMatchObject({ channel: "openclaw-weixin" });
+
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "https://api.example.test/ilink/bot/sendmessage",
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer bot-token-account-b" }) }),
+    );
+    expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toMatchObject({
+      msg: { to_user_id: to, context_token: "context-b" },
+    });
+  });
+
+  it("keeps all matches when inference finds both cached and persisted tokens", async () => {
+    const store = await loadStore();
+    store.setContextToken("account-a", "shared-user", "token-a");
+    writeAccountFile("account-b", { "Shared-User": "token-b" });
+
+    expect(store.findAccountIdsByContextToken(["account-a", "account-b", "account-c"], "SHARED-USER")).toEqual([
+      "account-a",
+      "account-b",
+    ]);
+    expect(store.getContextToken("account-c", "shared-user")).toBeUndefined();
+  });
+
+  it("loads other recipients without overwriting newer cached tokens or rewriting the file", async () => {
+    const store = await loadStore();
+    store.setContextToken("account-a", "user-a", "token-fresh");
+    const onDisk = { "User-A": "token-stale", "User-B": "token-b" };
+    writeAccountFile("account-a", onDisk);
+    const readFile = vi.spyOn(fs, "readFileSync");
+
+    expect(store.getContextToken("account-a", "user-a")).toBe("token-fresh");
+    expect(readFile).not.toHaveBeenCalled();
+    expect(store.getContextToken("account-a", "user-b")).toBe("token-b");
+    expect(store.getContextToken("account-a", "user-a")).toBe("token-fresh");
+    expect(readAccountFile("account-a")).toEqual(onDisk);
   });
 
   it("keeps identical user IDs isolated across accounts on disk and in memory", async () => {
@@ -123,16 +178,40 @@ describe("context-token-store", () => {
     expect(mocks.logger.info.mock.calls.flat().join(" ")).not.toContain("account-a");
   });
 
-  it("surfaces malformed persisted state through the logger without restoring data", async () => {
+  it("does not reload stale disk tokens after a failed clear", async () => {
+    const store = await loadStore();
+    store.setContextToken("account-a", "user-a", "token-stale");
+    vi.spyOn(fs, "unlinkSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("synthetic filesystem error"), { code: "EACCES" });
+    });
+
+    store.clearContextTokensForAccount("account-a");
+
+    expect(readAccountFile("account-a")).toEqual({ "user-a": "token-stale" });
+    expect(store.getContextToken("account-a", "user-a")).toBeUndefined();
+    expect(store.findAccountIdsByContextToken(["account-a"], "user-a")).toEqual([]);
+    store.setContextToken("account-a", "user-b", "token-fresh");
+    expect(readAccountFile("account-a")).toEqual({ "user-b": "token-fresh" });
+    writeAccountFile("account-a", { "user-c": "token-c" });
+    expect(store.getContextToken("account-a", "user-c")).toBe("token-c");
+  });
+
+  it.each(["{not-json", '"invalid-token"', '["invalid-token"]'])("warns on malformed disk state: %s", async (raw) => {
     const filePath = accountFilePath("account-invalid");
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, "{not-json", "utf-8");
+    fs.writeFileSync(filePath, raw, "utf-8");
     const store = await loadStore();
 
-    expect(() => store.restoreContextTokens("account-invalid")).not.toThrow();
-    expect(store.getContextToken("account-invalid", "user-a")).toBeUndefined();
+    expect(store.getContextToken("account-missing", "0")).toBeUndefined();
+    expect(mocks.logger.warn).not.toHaveBeenCalled();
+    expect(store.getContextToken("account-invalid", "0")).toBeUndefined();
     expect(mocks.logger.warn).toHaveBeenCalledWith(expect.stringContaining("restoreContextTokens: failed"));
-    expect(mocks.logger.warn.mock.calls.flat().join(" ")).not.toContain("account-invalid");
+    const warnings = mocks.logger.warn.mock.calls.flat().join(" ");
+    expect(warnings).not.toContain("account-invalid");
+    expect(warnings).not.toContain("invalid-token");
+
+    writeAccountFile("account-invalid", { "0": "token-repaired" });
+    expect(store.getContextToken("account-invalid", "0")).toBe("token-repaired");
   });
 
   it("redacts account-scoped paths from filesystem error logs", async () => {
