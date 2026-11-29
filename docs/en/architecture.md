@@ -94,7 +94,7 @@ flowchart LR
   F -->|cancelled| G[Return without adapter or backend send]
   F -->|continue| B{Account ID supplied?}
   B -->|yes| C[Resolve configured account]
-  B -->|no| D[Resolve by account-scoped context token]
+  B -->|no| D[Use the only account or match by context token]
   D --> C
   C --> E[Check active session]
   E --> H{Text or media?}
@@ -111,9 +111,11 @@ and independent debug sends retain local hooks; the legacy identity
 `beforeDeliver` disables the SDK's duplicate text modifier. Raw delivery returns
 existing client message IDs and never re-enters another hook-owning send path.
 
-With multiple accounts, an omitted account ID is valid only when exactly one
-account can be selected. Ambiguous or missing context must fail rather than risk
-sending from the wrong bot.
+Outbound token lookup uses the primary account's cache first and reads that
+account's persisted tokens on a miss, even if the gateway has not started.
+On-demand reads do not replace cached tokens. With multiple accounts, an omitted
+account ID is valid only when exactly one account matches the recipient.
+Ambiguous or missing context must fail rather than risk sending from the wrong bot.
 
 ## Persistent state
 

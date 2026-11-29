@@ -6,6 +6,12 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Proactive delivery:** On a cache miss, a process that has not started the gateway can load persisted,
+  account-scoped context tokens for sending and account inference. Cached tokens are preserved; ambiguous matches
+  still require an explicit account.
+
 ## [3.3.2] - 2026-10-29
 
 ### Fixed
