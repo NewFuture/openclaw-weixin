@@ -37,13 +37,17 @@ is not a separate CI target.
 | `2026.10.x` (latest stable October patch / current runtime) | `26` (current patch) | Ubuntu | Compatibility |
 | `beta` (moving npm dist-tag) | `24` (current patch) | Ubuntu | Compatibility |
 
-**Full** runs `npm run check`; the Ubuntu job also runs `npm run pack:check`
-and `npm run audit:all`. **Compatibility** installs the selected host without
-changing the lockfile, verifies that monthly ranges resolve to a stable version
+**Full** uses the lockfile SDK and runs `npm run check`; the Ubuntu job also runs
+`npm run pack:check`. **Compatibility** installs the selected host without
+changing the lockfile and verifies that monthly ranges resolve to a stable version
 in the requested month, and checks exact pins by equality. It records the resolved
 version, runs install/update checks, then `npm run typecheck` and `npm run build`
 against that host before the runtime smoke. Both checks receive the exact
 resolved version.
+
+CI audits all dependencies only on the `2026.10.x` job, using a temporary
+copy of the lockfile updated to the exact resolved host. The release workflow
+still audits the plugin's shipped dependencies independently.
 
 Dependency installation uses Node.js `24.16.0` for fixed targets and the current
 24.x patch for `2026.10.x` and `beta`, before switching to the runtime listed in

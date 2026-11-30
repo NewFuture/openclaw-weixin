@@ -114,7 +114,7 @@ describe("OpenClaw CI compatibility matrix", () => {
     expect(install).toContain("assertHostVersionSpec(process.env.OPENCLAW_SPEC, process.argv[1]);");
     expect(install).toContain(`' "$installed_version"`);
     expect(install).toContain(`echo "installed_version=\${installed_version}" >> "$GITHUB_OUTPUT"`);
-    expect(install).toContain("npm install --no-save --package-lock=false --ignore-scripts");
+    expect(install).toContain("npm install --no-save --package-lock=false --ignore-scripts --no-audit");
     expect(steps).toContain(
       `OPENCLAW_EXPECTED_VERSION: \${{ steps.openclaw.outputs.installed_version || matrix.openclaw_version }}`,
     );
@@ -136,5 +136,21 @@ describe("OpenClaw CI compatibility matrix", () => {
     expect(steps).not.toContain("channel-message-only");
     expect(steps).not.toContain(".host-compat-dist");
     expect(steps).not.toContain("OPENCLAW_CHANGED_MODULE");
+  });
+
+  it("limits the dependency audit to the current stable matrix target and audits its resolved host", () => {
+    const auditRows = matrixRows.filter((row) => row.includes("dependency_audit: true"));
+    expect(auditRows).toHaveLength(1);
+    expect(auditRows[0]).toContain('openclaw_version: "2026.10.x"');
+    expect(steps).toContain("run: npm ci --no-audit");
+
+    const audit = steps.split("      - name: Audit all dependencies\n")[1]?.split("\n      - name:")[0];
+    expect(audit).toContain("if: matrix.dependency_audit");
+    expect(audit).toContain(`OPENCLAW_AUDIT_VERSION: \${{ steps.openclaw.outputs.installed_version }}`);
+    expect(audit).toContain('cp package.json package-lock.json "$audit_dir"');
+    expect(audit).toContain('npm --prefix "$audit_dir" install --package-lock-only --save-dev --save-exact');
+    expect(audit).toContain(`"openclaw@\${OPENCLAW_AUDIT_VERSION:?}"`);
+    expect(audit).toContain('cd "$audit_dir"');
+    expect(audit).toContain('node "$GITHUB_WORKSPACE/scripts/audit-all.mjs"');
   });
 });

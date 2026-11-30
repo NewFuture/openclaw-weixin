@@ -108,11 +108,11 @@ jobs:
             openclaw_version: "2026.10.5"
             validation: strict
             pack_check: true
-            dependency_audit: true
           - os: ubuntu-latest
             node-version: "26"
             openclaw_version: "2026.10.x"
             validation: compatibility
+            dependency_audit: true
           - os: windows-latest
             node-version: "24.16.0"
             openclaw_version: "2026.10.5"
@@ -138,7 +138,7 @@ jobs:
           registry-url: https://registry.npmjs.org
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --no-audit
 
       - name: Install compatibility OpenClaw
         id: openclaw
@@ -148,7 +148,7 @@ jobs:
           OPENCLAW_SPEC: ${{ matrix.openclaw_version }}
         run: |
           set -euo pipefail
-          npm install --no-save --package-lock=false --ignore-scripts \
+          npm install --no-save --package-lock=false --ignore-scripts --no-audit \
             "openclaw@${OPENCLAW_SPEC}"
           installed_version="$(node -p 'require("./node_modules/openclaw/package.json").version')"
           node --input-type=module -e '
@@ -187,7 +187,17 @@ jobs:
 
       - name: Audit all dependencies
         if: matrix.dependency_audit
-        run: npm run audit:all
+        shell: bash
+        env:
+          OPENCLAW_AUDIT_VERSION: ${{ steps.openclaw.outputs.installed_version }}
+        run: |
+          set -euo pipefail
+          audit_dir="$(mktemp -d "$RUNNER_TEMP/weixin-audit.XXXXXX")"
+          cp package.json package-lock.json "$audit_dir"
+          npm --prefix "$audit_dir" install --package-lock-only --save-dev --save-exact \
+            --ignore-scripts --no-audit "openclaw@${OPENCLAW_AUDIT_VERSION:?}"
+          cd "$audit_dir"
+          node "$GITHUB_WORKSPACE/scripts/audit-all.mjs"
 
       - name: Check project
         if: matrix.validation == 'strict'
