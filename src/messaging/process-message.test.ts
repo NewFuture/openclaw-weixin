@@ -410,32 +410,45 @@ describe("processOneMessage", () => {
     });
   });
 
-  it("stops before authorization when a slash command handles the message", async () => {
+  it("authorizes a sender before a local slash command handles the message", async () => {
     const harness = createChannelRuntimeHarness();
     const onReplyAdmitted = vi.fn();
     mocks.handleSlashCommand.mockResolvedValue({ handled: true });
 
     await processOneMessage(makeTextMessage("/echo hello"), makeDeps(harness.channelRuntime, onReplyAdmitted));
 
-    expect(mocks.resolveSenderAccess).not.toHaveBeenCalled();
+    expect(mocks.resolveSenderAccess).toHaveBeenCalledBefore(mocks.handleSlashCommand);
+    expect(mocks.handleSlashCommand).toHaveBeenCalledOnce();
     expect(harness.mocks.resolveAgentRoute).not.toHaveBeenCalled();
     expect(onReplyAdmitted).not.toHaveBeenCalled();
   });
 
-  it("drops unauthorized direct messages before dispatch", async () => {
+  it("drops unauthorized direct messages before local commands, routing, or dispatch", async () => {
     const harness = createChannelRuntimeHarness();
     const onReplyAdmitted = vi.fn();
     mocks.resolveSenderAccess.mockResolvedValue({ dropped: true, commandAuthorized: false });
 
-    await processOneMessage(makeTextMessage("hello"), makeDeps(harness.channelRuntime, onReplyAdmitted));
+    await processOneMessage(makeTextMessage("/toggle-debug"), makeDeps(harness.channelRuntime, onReplyAdmitted));
 
     expect(mocks.resolveSenderAccess).toHaveBeenCalledOnce();
-    // Route is resolved early for per-agent media subdir scoping (see process-message.ts),
-    // but the message is still dropped before session recording / dispatch.
-    expect(harness.mocks.resolveAgentRoute).toHaveBeenCalledOnce();
+    expect(mocks.handleSlashCommand).not.toHaveBeenCalled();
+    expect(harness.mocks.resolveAgentRoute).not.toHaveBeenCalled();
     expect(harness.mocks.recordInboundSession).not.toHaveBeenCalled();
     expect(harness.mocks.dispatchReply).not.toHaveBeenCalled();
     expect(onReplyAdmitted).not.toHaveBeenCalled();
+  });
+
+  it("forwards plugin approvals to the host with their command authorization intact", async () => {
+    const harness = createChannelRuntimeHarness();
+    const command = "/approve plugin:test approve";
+
+    await processOneMessage(makeTextMessage(command), makeDeps(harness.channelRuntime));
+
+    expect(mocks.resolveSenderAccess).toHaveBeenCalledWith(expect.objectContaining({ rawBody: command }));
+    expect(harness.mocks.dispatchReply.mock.calls[0]?.[0]?.ctxPayload).toMatchObject({
+      CommandBody: command,
+      CommandAuthorized: true,
+    });
   });
 
   it("forwards a denied command authorization without dropping an admitted sender", async () => {
@@ -963,19 +976,17 @@ describe("processOneMessage", () => {
       expect(mocks.downloadMedia).toHaveBeenCalledTimes(2);
     });
 
-    it("drops unauthorized senders but still routes media before dispatch", async () => {
-      // Per-agent isolation downloads media BEFORE authorization (because the
-      // agentId is needed to scope the storage path). When auth rejects the
-      // message, the download already happened; dispatch is gated cleanly.
+    it.each(["direct", "quoted"] as const)("does not download %s media for unauthorized senders", async (kind) => {
       const harness = createChannelRuntimeHarness();
       mocks.resolveSenderAccess.mockResolvedValue({ dropped: true, commandAuthorized: false });
 
-      await processOneMessage(makeDirectImageMessage(), makeDeps(harness.channelRuntime));
-
-      expect(mocks.downloadMedia).toHaveBeenCalledTimes(1);
-      expect(mocks.downloadMedia.mock.calls[0]?.[1]).toEqual(
-        expect.objectContaining({ subdir: "weixin/agent-test/inbound" }),
+      await processOneMessage(
+        kind === "direct" ? makeDirectImageMessage() : REFERENCED_IMAGE_MESSAGE,
+        makeDeps(harness.channelRuntime),
       );
+
+      expect(mocks.downloadMedia).not.toHaveBeenCalled();
+      expect(harness.mocks.resolveAgentRoute).not.toHaveBeenCalled();
       expect(harness.mocks.recordInboundSession).not.toHaveBeenCalled();
       expect(harness.mocks.dispatchReply).not.toHaveBeenCalled();
       expect(mocks.resolveSenderAccess).toHaveBeenCalledOnce();

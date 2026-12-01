@@ -6,6 +6,14 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Direct-message access:** Accounts with neither a paired sender nor a saved
+  owner no longer accept inbound messages. Local commands and media downloads
+  run only after sender authorization.
+- **Media downloads:** Inbound CDN and outbound remote media use OpenClaw's
+  guarded fetch and enforce download size and time limits.
+
 ## [3.3.2] - 2026-10-29
 
 ### Fixed

@@ -191,7 +191,7 @@ function applyRefMsg(text: string, ref: MessageItem["ref_msg"]): string {
   return `[引用: ${parts.join(" | ")}]\n${text}`;
 }
 
-function bodyFromItemList(itemList?: MessageItem[]): string {
+export function bodyFromItemList(itemList?: MessageItem[]): string {
   if (!itemList?.length) return "";
   for (const item of itemList) {
     if (item.type === MessageItemType.TEXT && item.text_item?.text != null) {

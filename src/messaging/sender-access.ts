@@ -159,7 +159,7 @@ export async function resolveWeixinSenderAccess(
       configuredAllowFrom: [],
       configuredGroupAllowFrom: [],
       senderId: params.senderId,
-      isSenderAllowed: (id, list) => list.length === 0 || list.includes(id),
+      isSenderAllowed: (id, list) => list.includes(id),
       readAllowFromStore,
       runtime: params.commands,
     });
@@ -189,9 +189,7 @@ export async function resolveWeixinSenderAccess(
     conversation: { kind: "direct", id: params.senderId },
     event: { kind: "message", authMode: "inbound", mayPair: true },
     policy: { dmPolicy: "pairing", groupPolicy: "allowlist" },
-    // Legacy command-auth treated an empty pairing store as allowed. Keep that
-    // admission for token-only accounts that have no saved user id.
-    allowFrom: storeAllowFrom.length === 0 ? [params.senderId] : [],
+    allowFrom: [],
     readStoreAllowFrom: async () => storeAllowFrom,
     ...(mayAuthorizeCommand
       ? {

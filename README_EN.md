@@ -103,6 +103,12 @@ openclaw channels status --probe
 - With multiple accounts, the result belongs to the alias or account ID you
   intend to use.
 
+A connected account still needs an authorized sender. If it has neither a
+pairing record nor a saved owner, scan the login QR code again to save the owner
+before sending direct messages. Inbound and outbound remote media downloads
+follow OpenClaw's network protections, with a 60-second deadline and a 100 MiB
+media cap (plus padding for encrypted transfers).
+
 | Result | Next action |
 | --- | --- |
 | Plugin is disabled | Run `openclaw plugins enable openclaw-weixin`, reload the Gateway, then probe again |
