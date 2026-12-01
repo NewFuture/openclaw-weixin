@@ -13,6 +13,52 @@ describe("dependency audit gate", () => {
     ).toEqual([]);
   });
 
+  it("does not report the same bundled-only vulnerability against npm and OpenClaw", () => {
+    expect(
+      blockingAuditFindings({
+        vulnerabilities: {
+          openclaw: { nodes: ["node_modules/openclaw"], via: ["minimatch", "npm"] },
+          npm: { nodes: ["node_modules/npm"], via: ["minimatch"] },
+          minimatch: { nodes: ["node_modules/npm/node_modules/minimatch"] },
+        },
+      }),
+    ).toEqual([]);
+  });
+
+  it("keeps a transitive report when the vulnerable package also exists outside the bundle", () => {
+    expect(
+      blockingAuditFindings({
+        vulnerabilities: {
+          minimatch: {
+            nodes: ["node_modules/minimatch", "node_modules/npm/node_modules/minimatch"],
+          },
+          openclaw: { nodes: ["node_modules/openclaw"], via: ["minimatch"] },
+        },
+      }),
+    ).toEqual([
+      { name: "minimatch", nodes: ["node_modules/minimatch"] },
+      { name: "openclaw", nodes: ["node_modules/openclaw"] },
+    ]);
+  });
+
+  it.each([
+    ["direct advisory", { source: 1 }],
+    ["unknown cause", "missing-advisory"],
+  ])("keeps a mixed report that also has a %s", (_label, cause) => {
+    expect(
+      blockingAuditFindings({
+        vulnerabilities: {
+          minimatch: { nodes: ["node_modules/npm/node_modules/minimatch"] },
+          npm: { nodes: ["node_modules/npm"], via: ["minimatch", cause] },
+          openclaw: { nodes: ["node_modules/openclaw"], via: ["npm"] },
+        },
+      }),
+    ).toEqual([
+      { name: "npm", nodes: ["node_modules/npm"] },
+      { name: "openclaw", nodes: ["node_modules/openclaw"] },
+    ]);
+  });
+
   it("rejects an error payload that has no vulnerability report", () => {
     expect(() => assertAuditReport({ error: { code: "EAUDIT", summary: "audit endpoint failed" } }, 1)).toThrow(
       "did not return a vulnerability report",

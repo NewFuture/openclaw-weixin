@@ -46,8 +46,10 @@ against that host before the runtime smoke. Both checks receive the exact
 resolved version.
 
 CI audits all dependencies only on the `2026.10.x` job, using a temporary
-copy of the lockfile updated to the exact resolved host. The release workflow
-still audits the plugin's shipped dependencies independently.
+copy of the lockfile updated to the exact resolved host. The audit excludes
+findings confined to the host's bundled npm, including duplicate reports that
+npm attributes to the host. The release workflow still audits the plugin's
+shipped dependencies independently.
 
 Dependency installation uses Node.js `24.16.0` for fixed targets and the current
 24.x patch for `2026.10.x` and `beta`, before switching to the runtime listed in
