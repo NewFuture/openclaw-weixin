@@ -54,7 +54,7 @@ function resolveLocalPath(mediaUrl: string): string {
 }
 
 /**
- * Resolve the effective accountId for an outbound message when the caller
+ * Resolve the enabled account for an outbound message when the caller
  * did not provide one (e.g. cron delivery without explicit accountId).
  *
  * Priority:
@@ -62,38 +62,50 @@ function resolveLocalPath(mediaUrl: string): string {
  *   2. Single account → use it directly
  *   3. No match → throw a descriptive error
  */
-function resolveOutboundAccountId(cfg: OpenClawConfig, to: string): string {
+function resolveOutboundAccount(cfg: OpenClawConfig, to: string): ResolvedWeixinAccount {
   const allIds = listWeixinAccountIds(cfg);
 
   if (allIds.length === 0) {
     throw new Error(`weixin: no accounts registered — run \`openclaw channels login --channel openclaw-weixin\``);
   }
 
-  if (allIds.length === 1) {
-    logger.info(`resolveOutboundAccountId: single account, using ${redactToken(allIds[0])}`);
-    return allIds[0];
+  const accounts = allIds.map((id) => resolveWeixinAccount(cfg, id)).filter((account) => account.enabled);
+  if (accounts.length === 0) {
+    throw new Error("weixin: no enabled accounts for outbound delivery");
   }
 
-  // Multiple accounts: find which ones have a contextToken for the recipient.
-  const matched = findAccountIdsByContextToken(allIds, to);
-
-  if (matched.length === 1) {
-    logger.info(`resolveOutboundAccountId: matched account=${redactToken(matched[0])} for to=${redactToken(to)}`);
-    return matched[0];
+  if (accounts.length === 1) {
+    logger.info(`resolveOutboundAccount: single enabled account, using ${redactToken(accounts[0].primaryId)}`);
+    return accounts[0];
   }
 
-  if (matched.length > 1) {
-    logger.warn(`resolveOutboundAccountId: ambiguous — ${matched.length} accounts matched for to=${redactToken(to)}`);
+  const matchedIds = new Set(
+    findAccountIdsByContextToken(
+      accounts.map((account) => account.primaryId),
+      to,
+    ),
+  );
+  const matches = accounts.filter((account) => matchedIds.has(account.primaryId));
+
+  if (matches.length === 1) {
+    logger.info(
+      `resolveOutboundAccount: matched account=${redactToken(matches[0].primaryId)} for to=${redactToken(to)}`,
+    );
+    return matches[0];
+  }
+
+  if (matches.length > 1) {
+    logger.warn(`resolveOutboundAccount: ambiguous — ${matches.length} accounts matched for to=${redactToken(to)}`);
     throw new Error(
       `weixin: ambiguous account for recipient ` +
-        `(${matched.length} accounts have active sessions with this recipient). ` +
+        `(${matches.length} accounts have active sessions with this recipient). ` +
         `Specify accountId in the delivery config to disambiguate.`,
     );
   }
 
   throw new Error(
     `weixin: cannot determine which account to use for recipient ` +
-      `(${allIds.length} accounts registered, none has an active session with this recipient). ` +
+      `(${accounts.length} enabled accounts, none has an active session with this recipient). ` +
       `Specify accountId in the delivery config, or ensure the recipient has recently messaged the bot.`,
   );
 }
@@ -161,8 +173,9 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
       appendWeixinExecApprovalQuickReplies({ payload, hint });
     },
     sendText: async (ctx) => {
-      const accountId = ctx.accountId || resolveOutboundAccountId(ctx.cfg, ctx.to);
-      const account = resolveWeixinAccount(ctx.cfg, accountId);
+      const account = ctx.accountId
+        ? resolveWeixinAccount(ctx.cfg, ctx.accountId)
+        : resolveOutboundAccount(ctx.cfg, ctx.to);
       assertSessionActive(account.primaryId);
       if (!account.configured) {
         logger.withAccount(account.primaryId).error("sendText: account not configured");
@@ -181,8 +194,9 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
       return { channel: "openclaw-weixin", messageId: result.messageId };
     },
     sendMedia: async (ctx) => {
-      const accountId = ctx.accountId || resolveOutboundAccountId(ctx.cfg, ctx.to);
-      const account = resolveWeixinAccount(ctx.cfg, accountId);
+      const account = ctx.accountId
+        ? resolveWeixinAccount(ctx.cfg, ctx.accountId)
+        : resolveOutboundAccount(ctx.cfg, ctx.to);
       const storageAccountId = account.primaryId;
       const aLog = logger.withAccount(storageAccountId);
       assertSessionActive(storageAccountId);

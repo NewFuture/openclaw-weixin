@@ -303,7 +303,7 @@ describe("weixinPlugin outbound account resolution", () => {
     mocks.findAccountIdsByContextToken.mockReturnValue(["account-a", "account-b"]);
 
     await expect(requireSendText()({ cfg, to: recipient, text: "hello" })).rejects.toThrow("weixin: ambiguous account");
-    expect(mocks.resolveAccount).not.toHaveBeenCalled();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
   });
 
   it("rejects missing account context instead of choosing a sender", async () => {
@@ -312,7 +312,7 @@ describe("weixinPlugin outbound account resolution", () => {
     await expect(requireSendText()({ cfg, to: recipient, text: "hello" })).rejects.toThrow(
       "weixin: cannot determine which account to use",
     );
-    expect(mocks.resolveAccount).not.toHaveBeenCalled();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
   });
 
   it("rejects outbound sends when no accounts are registered", async () => {
@@ -321,6 +321,19 @@ describe("weixinPlugin outbound account resolution", () => {
     await expect(requireSendText()({ cfg, to: recipient, text: "hello" })).rejects.toThrow(
       "weixin: no accounts registered",
     );
+  });
+
+  it.each(["text", "media"])("does not automatically send %s from a single disabled account", async (kind) => {
+    mocks.listAccountIds.mockReturnValue(["account-a"]);
+    mocks.resolveAccount.mockReturnValue(makeAccount("account-a", { enabled: false }));
+    const send = kind === "text" ? requireSendText() : requireSendMedia();
+
+    const mediaUrl = kind === "media" ? "https://media.example.test/reply.png" : undefined;
+    await expect(send({ cfg, to: recipient, text: "hello", mediaUrl })).rejects.toThrow("no enabled accounts");
+    expect(mocks.getContextToken).not.toHaveBeenCalled();
+    expect(mocks.downloadRemote).not.toHaveBeenCalled();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+    expect(mocks.sendMedia).not.toHaveBeenCalled();
   });
 
   it("does not rerun host-owned hooks in the direct transport adapter", async () => {
