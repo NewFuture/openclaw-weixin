@@ -116,8 +116,9 @@ account's persisted tokens on a miss, even if the gateway has not started.
 On-demand reads cache only the requested recipient and do not replace cached
 tokens. With multiple accounts, an omitted account ID is valid only when exactly
 one account matches and every candidate can be checked. An absent token file is
-a non-match; an unreadable file prevents automatic selection. The gateway replaces
-each persisted snapshot atomically, so readers do not see partial writes.
+a non-match; an unreadable or malformed file prevents automatic selection. The
+gateway replaces each snapshot atomically. If a write fails, a hot reload keeps
+the updated token in memory instead of restoring its older value from disk.
 
 ## Persistent state
 

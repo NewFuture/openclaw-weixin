@@ -113,11 +113,15 @@ describe("context-token-store", () => {
     });
   });
 
-  it.each(["invalid JSON", "EACCES"])("refuses to infer a sender when a candidate has %s", async (failure) => {
+  it.each([
+    ["invalid JSON", "{invalid"],
+    ["an invalid recipient record", '{"user-test@im.wechat":null}'],
+    ["EACCES", undefined],
+  ])("refuses to infer a sender when a candidate has %s", async (_failure, raw) => {
     const { sendText, fetch } = await prepareColdOutbound();
     const badFile = accountFilePath("account-a");
-    if (failure === "invalid JSON") {
-      fs.writeFileSync(badFile, "{invalid");
+    if (raw !== undefined) {
+      fs.writeFileSync(badFile, raw);
     } else {
       const read = fs.readFileSync.bind(fs);
       vi.spyOn(fs, "readFileSync").mockImplementation((file, options) => {
@@ -130,6 +134,7 @@ describe("context-token-store", () => {
       "cannot determine which account to use",
     );
     expect(fetch).not.toHaveBeenCalled();
+    expect(mocks.logger.warn).toHaveBeenCalledWith(expect.stringContaining("<state-file>"));
 
     await expect(
       sendText({ cfg: {}, to: "user-test@im.wechat", text: "hello", accountId: "account-b" }),
@@ -204,6 +209,28 @@ describe("context-token-store", () => {
     expect(readAccountFile("account-a")).toEqual({ "user-a": "token-old" });
     expect(fs.readdirSync(path.dirname(accountFilePath("account-a")))).toEqual(["account-a.context-tokens.json"]);
     expect(mocks.logger.warn).toHaveBeenCalledWith(expect.stringContaining("persistContextTokens: failed"));
+  });
+
+  it("preserves an unpersisted token during reload but still restores other tokens", async () => {
+    const gateway = await loadStore();
+    gateway.setContextToken("account-a", "user-a", "token-a-old");
+    gateway.setContextToken("account-a", "user-b", "token-b-old");
+    vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("synthetic filesystem error"), { code: "EACCES" });
+    });
+    gateway.setContextToken("account-a", "USER-A", "token-a-new");
+    writeAccountFile("account-a", { "USER-A": "token-a-old", "user-b": "token-b-new" });
+
+    gateway.restoreContextTokens("account-a");
+
+    expect(gateway.getContextToken("account-a", "user-a")).toBe("token-a-new");
+    expect(gateway.getContextToken("account-a", "user-b")).toBe("token-b-new");
+    gateway.setContextToken("account-a", "user-b", "token-b-new");
+    expect(readAccountFile("account-a")).toEqual({ "user-a": "token-a-new", "user-b": "token-b-new" });
+
+    writeAccountFile("account-a", { "user-a": "token-a-from-disk" });
+    gateway.restoreContextTokens("account-a");
+    expect(gateway.getContextToken("account-a", "user-a")).toBe("token-a-from-disk");
   });
 
   it("keeps identical user IDs isolated across accounts on disk and in memory", async () => {
