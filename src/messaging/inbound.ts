@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { MessageItem, WeixinMessage } from "../api/types.js";
 import { MessageItemType } from "../api/types.js";
+import { writeJsonFileAtomic } from "../storage/atomic-json.js";
 import { resolveStateDir } from "../storage/state-dir.js";
 import { logger } from "../util/logger.js";
 import { generateId } from "../util/random.js";
@@ -51,11 +52,8 @@ function persistContextTokens(accountId: string): void {
       tokens[k.slice(prefix.length)] = v;
     }
   }
-  const filePath = resolveContextTokenFilePath(accountId);
   try {
-    const dir = path.dirname(filePath);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(filePath, JSON.stringify(tokens, null, 0), "utf-8");
+    writeJsonFileAtomic(resolveContextTokenFilePath(accountId), tokens, 0);
     failedContextTokenClears.delete(accountId);
   } catch (err) {
     logger.warn(`persistContextTokens: failed to write account-scoped state: ${formatContextTokenStoreError(err)}`);
@@ -67,32 +65,34 @@ function persistContextTokens(accountId: string): void {
  * Called once during gateway startAccount to survive restarts.
  */
 export function restoreContextTokens(accountId: string): void {
-  loadContextTokens(accountId, { preserveCached: false });
-}
-
-function loadContextTokens(accountId: string, { preserveCached }: { preserveCached: boolean }): void {
-  // An unsuccessful unlink must not let a later read resurrect cleared tokens.
-  if (failedContextTokenClears.has(accountId)) return;
-  const filePath = resolveContextTokenFilePath(accountId);
   try {
-    const tokens: unknown = JSON.parse(fs.readFileSync(filePath, "utf-8"));
-    if (!tokens || typeof tokens !== "object" || Array.isArray(tokens)) {
-      throw new TypeError("expected a context token object");
-    }
-
-    const restored = new Map<string, string>();
-    for (const [userId, token] of Object.entries(tokens)) {
-      if (typeof token === "string" && token) {
-        const key = contextTokenKey(accountId, userId);
-        if (!preserveCached || !contextTokenStore.has(key)) restored.set(key, token);
-      }
-    }
-    for (const [key, token] of restored) contextTokenStore.set(key, token);
+    const restored = readContextTokens(accountId);
+    for (const [userId, token] of restored) contextTokenStore.set(contextTokenKey(accountId, userId), token);
     if (restored.size > 0) logger.info(`restoreContextTokens: restored ${restored.size} account-scoped tokens`);
   } catch (err) {
-    if (isMissingContextTokenFile(err)) return;
     logger.warn(`restoreContextTokens: failed to read account-scoped state: ${formatContextTokenStoreError(err)}`);
   }
+}
+
+function readContextTokens(accountId: string): Map<string, string> {
+  const restored = new Map<string, string>();
+  // An unsuccessful unlink must not let a later read resurrect cleared tokens.
+  if (failedContextTokenClears.has(accountId)) return restored;
+  let raw: string;
+  try {
+    raw = fs.readFileSync(resolveContextTokenFilePath(accountId), "utf-8");
+  } catch (err) {
+    if (isMissingContextTokenFile(err)) return restored;
+    throw err;
+  }
+  const tokens: unknown = JSON.parse(raw);
+  if (!tokens || typeof tokens !== "object" || Array.isArray(tokens)) {
+    throw new TypeError("expected a context token object");
+  }
+  for (const [userId, token] of Object.entries(tokens)) {
+    if (typeof token === "string" && token) restored.set(userId.toLowerCase(), token);
+  }
+  return restored;
 }
 
 /** Remove all context tokens for a given account (memory + disk). */
@@ -127,13 +127,25 @@ export function setContextToken(accountId: string, userId: string, token: string
   persistContextTokens(accountId);
 }
 
+function lookupContextToken(accountId: string, userId: string): { token?: string; unreadable?: true } {
+  const key = contextTokenKey(accountId, userId);
+  let token = contextTokenStore.get(key);
+  if (token === undefined) {
+    try {
+      token = readContextTokens(accountId).get(userId.toLowerCase());
+    } catch (err) {
+      logger.warn(`getContextToken: failed to read account-scoped state: ${formatContextTokenStoreError(err)}`);
+      return { unreadable: true };
+    }
+    if (token !== undefined) contextTokenStore.set(key, token);
+  }
+  logger.debug(`getContextToken: found=${token !== undefined} storeSize=${contextTokenStore.size}`);
+  return { token };
+}
+
 /** Retrieve an account-scoped token even in a process that has not started the gateway. */
 export function getContextToken(accountId: string, userId: string): string | undefined {
-  const k = contextTokenKey(accountId, userId);
-  if (!contextTokenStore.has(k)) loadContextTokens(accountId, { preserveCached: true });
-  const val = contextTokenStore.get(k);
-  logger.debug(`getContextToken: found=${val !== undefined} storeSize=${contextTokenStore.size}`);
-  return val;
+  return lookupContextToken(accountId, userId).token;
 }
 
 /**
@@ -145,7 +157,16 @@ export function getContextToken(accountId: string, userId: string): string | und
  * detect ambiguity when multiple accounts have sessions with the same user.
  */
 export function findAccountIdsByContextToken(accountIds: string[], userId: string): string[] {
-  return accountIds.filter((id) => getContextToken(id, userId) !== undefined);
+  return accountIds.filter((id) => {
+    const result = lookupContextToken(id, userId);
+    if (result.unreadable) {
+      throw new Error(
+        "weixin: cannot determine which account to use because a context token store could not be read. " +
+          "Specify accountId in the delivery config.",
+      );
+    }
+    return result.token !== undefined;
+  });
 }
 
 // ---------------------------------------------------------------------------

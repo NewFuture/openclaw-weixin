@@ -113,9 +113,11 @@ existing client message IDs and never re-enters another hook-owning send path.
 
 Outbound token lookup uses the primary account's cache first and reads that
 account's persisted tokens on a miss, even if the gateway has not started.
-On-demand reads do not replace cached tokens. With multiple accounts, an omitted
-account ID is valid only when exactly one account matches the recipient.
-Ambiguous or missing context must fail rather than risk sending from the wrong bot.
+On-demand reads cache only the requested recipient and do not replace cached
+tokens. With multiple accounts, an omitted account ID is valid only when exactly
+one account matches and every candidate can be checked. An absent token file is
+a non-match; an unreadable file prevents automatic selection. The gateway replaces
+each persisted snapshot atomically, so readers do not see partial writes.
 
 ## Persistent state
 

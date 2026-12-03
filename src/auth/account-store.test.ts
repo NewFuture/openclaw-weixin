@@ -479,12 +479,12 @@ describe("persistWeixinLoginAccounts", () => {
     const indexPath = path.join(tmpDir, "openclaw-weixin", "accounts.json");
     expect(listIndexedWeixinAccountIds()).toEqual(["old-im-bot"]);
 
-    const originalWrite = fs.writeFileSync.bind(fs);
-    const writeSpy = vi.spyOn(fs, "writeFileSync").mockImplementation((file, data, options) => {
-      if (String(file) === indexPath || String(file).startsWith(`${indexPath}.`)) {
-        throw new Error("injected index write failure");
+    const originalRename = fs.renameSync.bind(fs);
+    const renameSpy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (to === indexPath) {
+        throw new Error("injected index replace failure");
       }
-      return originalWrite(file, data, options as never);
+      originalRename(from, to);
     });
 
     expect(() =>
@@ -494,9 +494,9 @@ describe("persistWeixinLoginAccounts", () => {
         userId: "user-shared@im.wechat",
         requestedAccountId: "staff",
       }),
-    ).toThrow(/injected index write failure/);
+    ).toThrow(/injected index replace failure/);
 
-    writeSpy.mockRestore();
+    renameSpy.mockRestore();
     expect(listIndexedWeixinAccountIds()).toEqual(["old-im-bot"]);
     expect(loadWeixinAccount("old-im-bot")?.token).toBe("old");
   });
