@@ -94,7 +94,7 @@ flowchart LR
   F -->|cancelled| G[Return without adapter or backend send]
   F -->|continue| B{Account ID supplied?}
   B -->|yes| C[Resolve configured account]
-  B -->|no| D[Use the only account or match by context token]
+  B -->|no| D[Use the only enabled account or match by context token]
   D --> C
   C --> E[Check active session]
   E --> H{Text or media?}
@@ -114,11 +114,12 @@ existing client message IDs and never re-enters another hook-owning send path.
 Outbound token lookup uses the primary account's cache first and reads that
 account's persisted tokens on a miss, even if the gateway has not started.
 On-demand reads cache only the requested recipient and do not replace cached
-tokens. With multiple accounts, an omitted account ID is valid only when exactly
-one account matches and every candidate can be checked. An absent token file is
-a non-match; an unreadable or malformed file prevents automatic selection. The
-gateway replaces each snapshot atomically. If a write fails, a hot reload keeps
-the updated token in memory instead of restoring its older value from disk.
+tokens. Automatic selection considers only enabled accounts. With multiple
+enabled accounts, exactly one must match and every candidate must be checked.
+An absent token file is a non-match; an unreadable or malformed file prevents
+automatic selection. Gateway startup skips malformed entries so it can retain
+valid tokens. Snapshots are replaced atomically. If a write fails, a hot reload
+keeps the updated token in memory instead of restoring its older value from disk.
 
 ## Persistent state
 

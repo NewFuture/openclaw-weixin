@@ -71,10 +71,11 @@ function persistContextTokens(accountId: string, updatedKey: string): void {
  */
 export function restoreContextTokens(accountId: string): void {
   try {
-    const restored = readContextTokens(accountId);
+    const { tokens, invalidRecords } = readContextTokens(accountId);
+    if (invalidRecords > 0) logger.warn(`restoreContextTokens: skipped invalidRecords=${invalidRecords}`);
     const unpersisted = unpersistedContextTokenKeys.get(accountId);
     let count = 0;
-    for (const [userId, token] of restored) {
+    for (const [userId, token] of tokens) {
       const key = contextTokenKey(accountId, userId);
       if (unpersisted?.has(key)) continue;
       contextTokenStore.set(key, token);
@@ -86,15 +87,15 @@ export function restoreContextTokens(accountId: string): void {
   }
 }
 
-function readContextTokens(accountId: string): Map<string, string> {
-  const restored = new Map<string, string>();
+function readContextTokens(accountId: string): { tokens: Map<string, string>; invalidRecords: number } {
+  const snapshot = { tokens: new Map<string, string>(), invalidRecords: 0 };
   // An unsuccessful unlink must not let a later read resurrect cleared tokens.
-  if (failedContextTokenClears.has(accountId)) return restored;
+  if (failedContextTokenClears.has(accountId)) return snapshot;
   let raw: string;
   try {
     raw = fs.readFileSync(resolveContextTokenFilePath(accountId), "utf-8");
   } catch (err) {
-    if (isMissingContextTokenFile(err)) return restored;
+    if (isMissingContextTokenFile(err)) return snapshot;
     throw err;
   }
   const tokens: unknown = JSON.parse(raw);
@@ -102,10 +103,13 @@ function readContextTokens(accountId: string): Map<string, string> {
     throw new TypeError("expected a context token object");
   }
   for (const [userId, token] of Object.entries(tokens)) {
-    if (typeof token !== "string") throw new TypeError("expected a string context token");
-    if (token) restored.set(userId.toLowerCase(), token);
+    if (typeof token !== "string") {
+      snapshot.invalidRecords++;
+    } else if (token) {
+      snapshot.tokens.set(userId.toLowerCase(), token);
+    }
   }
-  return restored;
+  return snapshot;
 }
 
 /** Remove all context tokens for a given account (memory + disk). */
@@ -146,7 +150,9 @@ function lookupContextToken(accountId: string, userId: string): { token?: string
   let token = contextTokenStore.get(key);
   if (token === undefined) {
     try {
-      token = readContextTokens(accountId).get(userId.toLowerCase());
+      const snapshot = readContextTokens(accountId);
+      if (snapshot.invalidRecords > 0) throw new TypeError("expected string context tokens");
+      token = snapshot.tokens.get(userId.toLowerCase());
     } catch (err) {
       logger.warn(`getContextToken: failed to read account-scoped state: ${formatContextTokenStoreError(err)}`);
       return { unreadable: true };

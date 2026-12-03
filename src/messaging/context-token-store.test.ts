@@ -98,6 +98,18 @@ describe("context-token-store", () => {
     expect(store.getContextToken("account-legacy", "user-legacy@im.wechat")).toBe("token-legacy");
   });
 
+  it("preserves valid startup tokens when a snapshot has an invalid record", async () => {
+    writeAccountFile("account-a", { "User-Kept": "token-kept", "user-invalid": null });
+    const gateway = await loadStore();
+    gateway.restoreContextTokens("account-a");
+
+    gateway.setContextToken("account-a", "user-new", "token-new");
+
+    expect(readAccountFile("account-a")).toEqual({ "user-kept": "token-kept", "user-new": "token-new" });
+    expect(mocks.logger.warn).toHaveBeenCalledWith(expect.stringContaining("invalidRecords=1"));
+    expect(mocks.logger.warn.mock.calls.flat().join(" ")).not.toContain("user-invalid");
+  });
+
   it("uses the only eligible persisted token for a cold outbound send", async () => {
     const { sendText, fetch } = await prepareColdOutbound();
     const to = "user-test@im.wechat";
@@ -111,6 +123,28 @@ describe("context-token-store", () => {
     expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toMatchObject({
       msg: { to_user_id: to, context_token: "context-b" },
     });
+  });
+
+  it.each([
+    ["a matching token", '{"user-test@im.wechat":"token-disabled"}'],
+    ["an unreadable snapshot", "{invalid"],
+  ])("excludes a disabled account with %s before cold token matching", async (_case, raw) => {
+    const { sendText, fetch } = await prepareColdOutbound(["account-a", "account-b", "account-c"]);
+    fs.writeFileSync(accountFilePath("account-a"), raw);
+
+    await expect(
+      sendText({
+        cfg: { channels: { "openclaw-weixin": { accounts: { "account-a": { enabled: false } } } } },
+        to: "user-test@im.wechat",
+        text: "hello",
+      }),
+    ).resolves.toMatchObject({ channel: "openclaw-weixin" });
+
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "https://api.example.test/ilink/bot/sendmessage",
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer bot-token-account-b" }) }),
+    );
+    expect(mocks.logger.warn).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -333,10 +367,10 @@ describe("context-token-store", () => {
   });
 });
 
-async function prepareColdOutbound() {
+async function prepareColdOutbound(accountIds = ["account-a", "account-b"]) {
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}"));
   const { registerWeixinAccountId, saveWeixinAccount } = await import("../auth/accounts.js");
-  for (const id of ["account-a", "account-b"]) {
+  for (const id of accountIds) {
     registerWeixinAccountId(id);
     saveWeixinAccount(id, { token: `bot-token-${id}`, baseUrl: "https://api.example.test" });
   }
@@ -359,7 +393,7 @@ function readAccountFile(accountId: string): Record<string, string> {
   return JSON.parse(fs.readFileSync(accountFilePath(accountId), "utf-8")) as Record<string, string>;
 }
 
-function writeAccountFile(accountId: string, tokens: Record<string, string>): void {
+function writeAccountFile(accountId: string, tokens: Record<string, unknown>): void {
   const filePath = accountFilePath(accountId);
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, JSON.stringify(tokens), "utf-8");
