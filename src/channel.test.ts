@@ -372,7 +372,7 @@ describe("weixinPlugin outbound account resolution", () => {
       const send = kind === "text" ? requireSendText() : requireSendMedia();
       const result = await send({ cfg, to: recipient, text: "caption", mediaUrl, accountId: "leader" });
 
-      expect(mocks.resolveAccount).toHaveBeenCalledExactlyOnceWith(cfg, "leader");
+      expect(mocks.resolveAccount).toHaveBeenCalledExactlyOnceWith(cfg, "leader", { outbound: true });
       expect(mocks.assertSessionActive).toHaveBeenCalledWith("primary-test");
       expect(mocks.getContextToken).toHaveBeenCalledWith("primary-test", recipient);
       expect(hasMedia ? mocks.sendMedia : mocks.sendMessage).toHaveBeenCalledWith(

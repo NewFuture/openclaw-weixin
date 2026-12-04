@@ -573,6 +573,14 @@ describe("persistWeixinLoginAccounts", () => {
         unlinkSpy.mockRestore();
       }
 
+      if (phase === "stale index") {
+        expect(() => migrateBoundAccountToAlias({ requestedAccountId: "new-alias" })).toThrow("pending login cleanup");
+        expect(resolveAliasForPrimaryAccountId("new-im-bot")).toBeNull();
+        expect(loadWeixinAccount("new-im-bot")?.pendingStaleAccountCleanup?.staleAccounts).toEqual([
+          { id: "old-im-bot", primaryId: "old-im-bot" },
+        ]);
+      }
+
       const recovered =
         phase === "stale alias"
           ? persistWeixinLoginAccounts({ botAccountId: "new@im.bot", token: "refreshed", userId: "test-owner" })
@@ -586,6 +594,9 @@ describe("persistWeixinLoginAccounts", () => {
       expect(loadWeixinAccount("old-im-bot")).toBeNull();
       expect(resolveAliasForPrimaryAccountId("old-im-bot")).toBeNull();
       expect(loadWeixinAccount("new-im-bot")).not.toHaveProperty("pendingStaleAccountCleanup");
+      if (phase === "stale index") {
+        expect(migrateBoundAccountToAlias({ requestedAccountId: "new-alias" })?.primaryId).toBe("new-im-bot");
+      }
     },
   );
 
@@ -642,6 +653,23 @@ describe("persistWeixinLoginAccounts", () => {
     expect(loadWeixinAccount("new-im-bot")).toMatchObject({ token: "fresh", userId: "test-owner" });
   });
 
+  it("keeps the previous credential snapshot when saving without a recovery plan fails", () => {
+    saveWeixinAccount("account-current", { token: "previous" });
+    const failRename = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
+      throw new Error("synthetic credential replacement failure");
+    });
+    try {
+      expect(() => saveWeixinAccount("account-current", { token: "updated" })).toThrow(
+        "synthetic credential replacement failure",
+      );
+    } finally {
+      failRename.mockRestore();
+    }
+
+    expect(loadWeixinAccount("account-current")?.token).toBe("previous");
+    expect(fs.readdirSync(path.join(tmpDir, "openclaw-weixin", "accounts"))).toEqual(["account-current.json"]);
+  });
+
   it("does not overwrite a primary credential on a filesystem read failure", () => {
     saveWeixinAccount("new-im-bot", { token: "old" });
     const file = path.join(tmpDir, "openclaw-weixin", "accounts", "new-im-bot.json");
@@ -683,19 +711,48 @@ describe("persistWeixinLoginAccounts", () => {
     expect(loggerMocks.warn.mock.calls.flat().join(" ")).not.toContain("Invalid ID");
   });
 
-  it("does not replace an index that contains an invalid account id", () => {
-    saveWeixinAccount("account-old", { token: "old", userId: "test-owner" });
+  it.each(["Invalid ID", null])(
+    "does not replace an index with invalid entry %s when no owner is supplied",
+    (invalid) => {
+      saveWeixinAccount("account-old", { token: "old", userId: "test-owner" });
+      const index = path.join(tmpDir, "openclaw-weixin", "accounts.json");
+      const invalidIndex = JSON.stringify(["account-old", invalid]);
+      fs.writeFileSync(index, invalidIndex);
+
+      expect(() => persistWeixinLoginAccounts({ botAccountId: "new@im.bot", token: "fresh" })).toThrow(
+        "saved account index contains an invalid account id",
+      );
+
+      expect(fs.readFileSync(index, "utf8")).toBe(invalidIndex);
+      expect(loadWeixinAccount("account-old")?.token).toBe("old");
+      expect(loadWeixinAccount("new-im-bot")).toHaveProperty("pendingStaleAccountCleanup");
+    },
+  );
+
+  it("does not let a malformed unrelated credential prevent a confirmed login or its retry", () => {
+    saveWeixinAccount("account-unrelated", { token: "original" });
+    registerWeixinAccountId("account-unrelated");
+    const corrupt = path.join(tmpDir, "openclaw-weixin", "accounts", "account-unrelated.json");
+    fs.writeFileSync(corrupt, "null");
     const index = path.join(tmpDir, "openclaw-weixin", "accounts.json");
-    const invalidIndex = '["account-old","Invalid ID"]';
-    fs.writeFileSync(index, invalidIndex);
+    const rename = fs.renameSync.bind(fs);
+    const failPublication = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (to === index) throw new Error("synthetic publication failure");
+      rename(from, to);
+    });
 
-    expect(() =>
-      persistWeixinLoginAccounts({ botAccountId: "new@im.bot", token: "fresh", userId: "test-owner" }),
-    ).toThrow(/^weixin: the saved account index contains an invalid account id$/);
+    try {
+      expect(() =>
+        persistWeixinLoginAccounts({ botAccountId: "new@im.bot", token: "fresh", userId: "test-owner" }),
+      ).toThrow("synthetic publication failure");
+    } finally {
+      failPublication.mockRestore();
+    }
 
-    expect(fs.readFileSync(index, "utf8")).toBe(invalidIndex);
-    expect(loadWeixinAccount("account-old")?.token).toBe("old");
-    expect(loadWeixinAccount("new-im-bot")).toHaveProperty("pendingStaleAccountCleanup");
+    expect(migrateBoundAccountToAlias({ requestedAccountId: "default" })?.primaryId).toBe("new-im-bot");
+    expect(listIndexedWeixinAccountIds()).toEqual(["account-unrelated", "new-im-bot"]);
+    expect(fs.readFileSync(corrupt, "utf8")).toBe("null");
+    expect(loggerMocks.warn.mock.calls.flat().join(" ")).not.toContain(corrupt);
   });
 
   it("removes a same-owner legacy credential after publishing its normalized account index", () => {

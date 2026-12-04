@@ -173,7 +173,7 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
     },
     sendText: async (ctx) => {
       const account = ctx.accountId
-        ? resolveWeixinAccount(ctx.cfg, ctx.accountId)
+        ? resolveWeixinAccount(ctx.cfg, ctx.accountId, { outbound: true })
         : resolveOutboundAccount(ctx.cfg, ctx.to);
       assertSessionActive(account.primaryId);
       if (!account.configured) {
@@ -194,7 +194,7 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
     },
     sendMedia: async (ctx) => {
       const account = ctx.accountId
-        ? resolveWeixinAccount(ctx.cfg, ctx.accountId)
+        ? resolveWeixinAccount(ctx.cfg, ctx.accountId, { outbound: true })
         : resolveOutboundAccount(ctx.cfg, ctx.to);
       const storageAccountId = account.primaryId;
       const aLog = logger.withAccount(storageAccountId);
@@ -206,8 +206,13 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
 
       const mediaUrl = ctx.mediaUrl;
       const text = ctx.text ?? "";
+      const contextToken = getContextToken(storageAccountId, ctx.to);
 
       if (mediaUrl && (isLocalFilePath(mediaUrl) || isRemoteUrl(mediaUrl))) {
+        if (!contextToken) {
+          aLog.error("sendMedia: contextToken missing");
+          throw new Error("weixin: contextToken missing; ask the recipient to message the bot before sending media");
+        }
         let filePath: string;
         if (isLocalFilePath(mediaUrl)) {
           filePath = resolveLocalPath(mediaUrl);
@@ -217,7 +222,6 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
           filePath = await downloadRemoteImageToTemp(mediaUrl, MEDIA_OUTBOUND_TEMP_DIR);
           aLog.debug("sendMedia: remote media downloaded");
         }
-        const contextToken = getContextToken(storageAccountId, ctx.to);
         const result = await sendWeixinMediaFile({
           filePath,
           to: ctx.to,
@@ -228,7 +232,6 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
         return { channel: "openclaw-weixin", messageId: result.messageId };
       }
 
-      const contextToken = getContextToken(storageAccountId, ctx.to);
       const result = await sendMessageWeixin({
         to: ctx.to,
         text,
