@@ -40,8 +40,8 @@ export async function extractPackageArchive(sourceArchive, outputDirectory) {
   await list({
     file: sourceArchive,
     strict: true,
-    onReadEntry(entry) {
-      if (entry.meta || validationError) return;
+    onEntry(entry) {
+      if (validationError) return;
       const normalized = entry.path.replaceAll("\\", "/");
       const segments = normalized.split("/").filter(Boolean);
       if (!SAFE_ARCHIVE_ENTRY_TYPES.has(entry.type) || entry.invalid || entry.unsupported) {

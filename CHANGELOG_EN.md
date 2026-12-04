@@ -8,6 +8,9 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Fixed
 
+- **Development and packaging:** Pin OpenClaw `2026.12.2` and audit the latest stable December
+  patch. Update the ClawHub archive reader to `tar` 8 and upgrade the audited host's `ws` dependency.
+  The minimum supported OpenClaw and Node.js versions do not change.
 - **Proactive delivery:** On a cache miss, a process that has not started the gateway can load persisted,
   account-scoped context tokens for the requested recipient. Automatic selection considers only enabled accounts;
   ambiguous matches or unreadable token files require an explicit account. Gateway writes replace the persisted

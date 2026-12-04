@@ -14,9 +14,10 @@ describe("OpenClaw CI compatibility matrix", () => {
     ["ubuntu-latest", "24.15.0", "2026.8.x", "compatibility"],
     ["windows-latest", "24.15.0", "2026.8.x", "compatibility"],
     ["ubuntu-latest", "24.16.0", "2026.9.x", "compatibility"],
-    ["ubuntu-latest", "24.16.0", "2026.10.5", "strict"],
+    ["ubuntu-latest", "24.16.0", "2026.12.2", "strict"],
     ["ubuntu-latest", "26", "2026.10.x", "compatibility"],
-    ["windows-latest", "24.16.0", "2026.10.5", "strict"],
+    ["ubuntu-latest", "26", "2026.12.x", "compatibility"],
+    ["windows-latest", "24.16.0", "2026.12.2", "strict"],
     ["ubuntu-latest", "24", "beta", "compatibility"],
   ])("covers %s / Node.js %s / OpenClaw %s with %s validation", (os, node, host, validation) => {
     const hostValue = host === "beta" ? host : JSON.stringify(host);
@@ -34,17 +35,29 @@ describe("OpenClaw CI compatibility matrix", () => {
   it("uses monthly ranges for compatibility hosts while pinning the lockfile SDK", () => {
     const versions = [...matrix.matchAll(/openclaw_version: "([^"]+)"/g)].map(([, version]) => version);
 
-    expect([...new Set(versions)]).toEqual(["2026.6.x", "2026.7.x", "2026.8.x", "2026.9.x", "2026.10.5", "2026.10.x"]);
+    expect([...new Set(versions)]).toEqual([
+      "2026.6.x",
+      "2026.7.x",
+      "2026.8.x",
+      "2026.9.x",
+      "2026.12.2",
+      "2026.10.x",
+      "2026.12.x",
+    ]);
   });
 
   it("pins the development SDK, lockfile, and build metadata without raising the minimum host", () => {
     const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     const lockfile = JSON.parse(readFileSync(new URL("../package-lock.json", import.meta.url), "utf8"));
 
-    expect(packageJson.devDependencies.openclaw).toBe("2026.10.5");
-    expect(packageJson.openclaw.build.openclawVersion).toBe("2026.10.5");
-    expect(lockfile.packages[""].devDependencies.openclaw).toBe("2026.10.5");
-    expect(lockfile.packages["node_modules/openclaw"].version).toBe("2026.10.5");
+    const pinnedHost = packageJson.devDependencies.openclaw;
+    expect(pinnedHost).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(packageJson.openclaw.build.openclawVersion).toBe(pinnedHost);
+    expect(lockfile.packages[""].devDependencies.openclaw).toBe(pinnedHost);
+    expect(lockfile.packages["node_modules/openclaw"].version).toBe(pinnedHost);
+    for (const row of matrixRows.filter((candidate) => candidate.includes("validation: strict"))) {
+      expect(row).toContain(`openclaw_version: "${pinnedHost}"`);
+    }
     expect(packageJson.peerDependencies.openclaw).toBe(">=2026.6.1");
     expect(packageJson.openclaw.install.minHostVersion).toBe(">=2026.6.1");
     expect(packageJson.engines.node).toBe(">=22.22.3");
@@ -66,10 +79,10 @@ describe("OpenClaw CI compatibility matrix", () => {
     expect(verifyIndex).toBeGreaterThan(runtimeSetupIndex);
     const dependencySetup = steps.slice(dependencySetupIndex, installIndex);
     expect(dependencySetup).toContain(
-      `node-version: \${{ (matrix.openclaw_version == 'beta' || matrix.openclaw_version == '2026.10.x') && '24' || '24.16.0' }}`,
+      `node-version: \${{ (matrix.openclaw_version == 'beta' || matrix.node-version == '26') && '24' || '24.16.0' }}`,
     );
     expect(dependencySetup).toContain(
-      `check-latest: \${{ matrix.openclaw_version == 'beta' || matrix.openclaw_version == '2026.10.x' }}`,
+      `check-latest: \${{ matrix.openclaw_version == 'beta' || matrix.node-version == '26' }}`,
     );
     expect(steps.slice(runtimeSetupIndex, verifyIndex)).toContain("if: matrix.validation == 'compatibility'");
   });
@@ -99,9 +112,7 @@ describe("OpenClaw CI compatibility matrix", () => {
     );
 
     expect(setup).toContain(`node-version: \${{ matrix.node-version }}`);
-    expect(setup).toContain(
-      `check-latest: \${{ matrix.openclaw_version == 'beta' || matrix.openclaw_version == '2026.10.x' }}`,
-    );
+    expect(setup).toContain(`check-latest: \${{ matrix.openclaw_version == 'beta' || matrix.node-version == '26' }}`);
   });
 
   it("validates the resolved version and passes the exact result to runtime checks", () => {
@@ -141,7 +152,7 @@ describe("OpenClaw CI compatibility matrix", () => {
   it("limits the dependency audit to the current stable matrix target and audits its resolved host", () => {
     const auditRows = matrixRows.filter((row) => row.includes("dependency_audit: true"));
     expect(auditRows).toHaveLength(1);
-    expect(auditRows[0]).toContain('openclaw_version: "2026.10.x"');
+    expect(auditRows[0]).toContain('openclaw_version: "2026.12.x"');
     expect(steps).toContain("run: npm ci --no-audit");
 
     const audit = steps.split("      - name: Audit all dependencies\n")[1]?.split("\n      - name:")[0];
