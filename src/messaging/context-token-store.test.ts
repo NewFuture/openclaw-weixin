@@ -410,7 +410,9 @@ describe("context-token-store", () => {
       });
 
       await expect(login(request)).rejects.toThrow("could not clear stored context tokens");
-      expect(loadWeixinAccount("new-im-bot")?.pendingStaleAccountCleanup).toBe(true);
+      expect(loadWeixinAccount("new-im-bot")?.pendingStaleAccountCleanup?.staleAccounts).toEqual([
+        { id: "old-im-bot", primaryId: "old-im-bot" },
+      ]);
       expect(mutateConfigFile).not.toHaveBeenCalled();
 
       vi.resetModules();

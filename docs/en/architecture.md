@@ -121,8 +121,11 @@ automatic selection. Gateway startup skips malformed entries so it can retain
 valid tokens. Snapshots are replaced atomically. If a write fails, a hot reload
 keeps the updated token in memory instead of restoring its older value from disk.
 A process that cannot remove a stale account's token file will not read that
-snapshot or treat it as a non-match. A subsequent login can resume cleanup from
-the confirmed account's saved state, without guessing between pending accounts.
+snapshot or treat it as a non-match. A confirmed login records its alias and
+stale-account targets in the primary credential file before publishing the index.
+A subsequent login can recover the primary even if it is not indexed yet, and
+replay partial cleanup without guessing between pending accounts. The recovery
+record is cleared only after publishing the primary and removing the stale state.
 
 ## Persistent state
 
@@ -133,7 +136,7 @@ override applies.
 | --- | --- |
 | `openclaw-weixin/accounts.json` | Registered primary bot-hash account IDs (monitors) |
 | `openclaw-weixin/account-aliases.json` | Optional 1:1 `alias → hash` map for bindings / outbound |
-| `openclaw-weixin/accounts/<accountId>.json` | Token, backend URL, save time, linked user ID, and an optional pending stale-account cleanup flag |
+| `openclaw-weixin/accounts/<accountId>.json` | Token, backend URL, save time, linked user ID, and optional confirmed-login recovery record |
 | `openclaw-weixin/accounts/<accountId>.sync.json` | `getUpdates` cursor |
 | `openclaw-weixin/accounts/<accountId>.context-tokens.json` | Recipient context tokens for that account |
 | `openclaw-weixin/replay-dedupe/<accountId>.json` | Inbound getUpdates replay tombstones (24h; newer hosts may map the path to SQLite) |

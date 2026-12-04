@@ -104,8 +104,9 @@ flowchart LR
 已启用账号；存在多个候选账号时，必须能检查全部候选且恰好一个匹配。文件不存在视为不
 匹配，文件无法读取或内容无效时停止自动选择。网关启动时跳过无效条目、保留有效 token。
 网关原子替换持久化文件；写入失败时，热重载保留内存中更新的 token，不会从磁盘恢复其旧值。
-删除旧账号的 token 文件失败后，当前进程不会读取该文件，也不会将其当作不匹配。下次登录
-可根据已确认账号的保存状态继续清理，不会在多个待清理账号之间猜测。
+删除旧账号的 token 文件失败后，当前进程不会读取该文件，也不会将其当作不匹配。确认登录后，
+会先在主账号凭证中记录别名和待清理账号，再发布索引。重试可以找回尚未进入索引的主账号，
+并继续未完成的清理。只有主账号已发布、旧状态已清理完毕，才移除恢复记录。
 
 ## 持久化状态
 
@@ -115,7 +116,7 @@ flowchart LR
 | --- | --- |
 | `openclaw-weixin/accounts.json` | 已注册的主 bot-hash 账号 ID（monitor） |
 | `openclaw-weixin/account-aliases.json` | 可选的 1:1 `别名 → hash` 映射，用于绑定和出站 |
-| `openclaw-weixin/accounts/<accountId>.json` | token、后端 URL、保存时间、关联用户 ID 和可选的待清理旧账号标记 |
+| `openclaw-weixin/accounts/<accountId>.json` | token、后端 URL、保存时间、关联用户 ID 和可选的确认登录恢复记录 |
 | `openclaw-weixin/accounts/<accountId>.sync.json` | `getUpdates` 游标 |
 | `openclaw-weixin/accounts/<accountId>.context-tokens.json` | 该账号的收件人 context token |
 | `openclaw-weixin/replay-dedupe/<accountId>.json` | 入站 `getUpdates` 重放墓碑（保留 24 小时；较新的宿主可能将路径映射到 SQLite） |
