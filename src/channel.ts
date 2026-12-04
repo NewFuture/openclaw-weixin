@@ -332,16 +332,16 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
             requestedAccountId: account.accountId,
             onClearContextTokens: clearContextTokensForAccount,
           });
-          if (migrated) {
-            void triggerWeixinChannelReload();
+          if (migrated) void triggerWeixinChannelReload();
+          if (migrated?.aliasId) {
             log(`\n已为已绑定账号登记稳定别名（传输层仍使用 bot id）。`);
             logger.info("auth.login: bound already-connected bot to requested alias mapping");
           } else {
             logger.info("auth.login: bot already connected to this OpenClaw");
           }
         } catch (err) {
-          logger.error(`auth.login: already-connected alias binding failed err=${redactError(err)}`);
-          log(`⚠️  账号别名绑定失败，请稍后重试。`);
+          logger.error(`auth.login: already-connected account update failed err=${redactError(err)}`);
+          log(`⚠️  更新已连接账号失败，请稍后重试。`);
           throw err;
         }
       } else {
@@ -511,10 +511,14 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
           });
           if (migrated) {
             void triggerWeixinChannelReload();
-            logger.info("loginWithQrWait: bound already-connected bot to requested alias mapping");
+            logger.info(
+              migrated.aliasId
+                ? "loginWithQrWait: bound already-connected bot to requested alias mapping"
+                : "loginWithQrWait: completed pending stale-account cleanup",
+            );
           }
         } catch (err) {
-          logger.error(`loginWithQrWait: already-connected alias binding failed err=${redactError(err)}`);
+          logger.error(`loginWithQrWait: already-connected account update failed err=${redactError(err)}`);
           throw err;
         }
       }
