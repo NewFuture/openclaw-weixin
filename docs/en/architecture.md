@@ -62,11 +62,17 @@ sequenceDiagram
   Backend-->>Monitor: messages + next cursor
   Monitor->>Monitor: persist cursor and account-scoped context token
   Monitor->>Processor: schedule message
-  Processor->>Processor: handle slash command or download media
-  Processor->>Runtime: authorize sender and resolve agent route
+  Processor->>Runtime: authorize sender
+  opt Sender admitted
+  Processor->>Processor: handle local slash command if present
+  opt Not handled locally
+  Processor->>Runtime: resolve agent route
+  Processor->>Processor: download media if present
   Processor->>Runtime: build public inbound context and dispatch turn
   Runtime->>Runtime: record session and manage reply dispatcher
   Runtime-->>Processor: text, media, and item lifecycle events
+  end
+  end
 ```
 
 Ordinary messages are serialized until OpenClaw accepts the turn, after which
@@ -81,10 +87,10 @@ account-scoped state remain unchanged. Hosts before 2026.10.1 still authorize
 direct messages through the legacy command-auth helpers. OpenClaw 2026.10.1 and
 later removed that subpath, so those hosts use `resolveChannelMessageIngress`
 and the same drop decision. Command detection uses the host helpers, including
-inline commands and abort triggers. An empty pairing store still admits the
-sender, matching the previous command-auth callback. Deferred replies retain their progress
-sender until the host's completion callback, not merely the initial dispatch
-return.
+inline commands and abort triggers. The account's saved owner is the fallback
+when the pairing list is empty; if neither exists, inbound messages are denied.
+Deferred replies retain their progress sender until the host's completion
+callback, not merely the initial dispatch return.
 
 ## Outbound flow
 
@@ -143,6 +149,8 @@ tests.
 - Long polls receive the gateway abort signal so stop/reload does not wait for a
   server timeout.
 - Media logs must redact URLs and encrypted query parameters.
+- CDN and outbound remote downloads use the host's guarded fetch and bounded
+  response reader before buffering media, with a deadline covering headers and body.
 - Tests and examples use synthetic IDs such as `account-1` and `user-1`.
 
 ## Test seams

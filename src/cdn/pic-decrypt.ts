@@ -1,36 +1,7 @@
+import { downloadRemoteMedia, WEIXIN_MEDIA_MAX_BYTES } from "../media/remote-download.js";
 import { logger } from "../util/logger.js";
-import { redactError, redactUrl } from "../util/redact.js";
-import { decryptAesEcb } from "./aes-ecb.js";
+import { aesEcbPaddedSize, decryptAesEcb } from "./aes-ecb.js";
 import { buildCdnDownloadUrl, ENABLE_CDN_URL_FALLBACK } from "./cdn-url.js";
-
-async function discardResponseBody(res: Response, label: string): Promise<void> {
-  try {
-    await res.body?.cancel();
-  } catch (err) {
-    logger.debug(`${label}: failed to discard CDN response body error=${redactError(err)}`);
-  }
-}
-
-/**
- * Download raw bytes from the CDN (no decryption).
- */
-async function fetchCdnBytes(url: string, label: string): Promise<Buffer> {
-  let res: Response;
-  try {
-    res = await fetch(url);
-  } catch (err) {
-    logger.error(`${label}: fetch network error url=${redactUrl(url)} err=${redactError(err)}`);
-    throw err;
-  }
-  logger.debug(`${label}: response status=${res.status} ok=${res.ok}`);
-  if (!res.ok) {
-    await discardResponseBody(res, label);
-    const msg = `${label}: CDN download failed status=${res.status}`;
-    logger.error(msg);
-    throw new Error(msg);
-  }
-  return Buffer.from(await res.arrayBuffer());
-}
 
 /**
  * Parse CDNMedia.aes_key into a raw 16-byte AES key.
@@ -76,10 +47,12 @@ export async function downloadAndDecryptBuffer(
   } else {
     throw new Error(`${label}: fullUrl is required (CDN URL fallback is disabled)`);
   }
-  logger.debug(`${label}: fetching url=${redactUrl(url)}`);
-  const encrypted = await fetchCdnBytes(url, label);
+  const { buffer: encrypted } = await downloadRemoteMedia(url, aesEcbPaddedSize(WEIXIN_MEDIA_MAX_BYTES), label);
   logger.debug(`${label}: downloaded ${encrypted.byteLength} bytes, decrypting`);
   const decrypted = decryptAesEcb(encrypted, key);
+  if (decrypted.byteLength > WEIXIN_MEDIA_MAX_BYTES) {
+    throw new Error(`${label}: plaintext exceeds size limit (${WEIXIN_MEDIA_MAX_BYTES} bytes)`);
+  }
   logger.debug(`${label}: decrypted ${decrypted.length} bytes`);
   return decrypted;
 }
@@ -101,6 +74,6 @@ export async function downloadPlainCdnBuffer(
   } else {
     throw new Error(`${label}: fullUrl is required (CDN URL fallback is disabled)`);
   }
-  logger.debug(`${label}: fetching url=${redactUrl(url)}`);
-  return fetchCdnBytes(url, label);
+  const { buffer } = await downloadRemoteMedia(url, WEIXIN_MEDIA_MAX_BYTES, label);
+  return buffer;
 }

@@ -35,6 +35,7 @@ import {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockFetch.mockReset();
 });
 
 describe("downloadRemoteImageToTemp", () => {
@@ -42,15 +43,7 @@ describe("downloadRemoteImageToTemp", () => {
     const tmpDir = fsSync.mkdtempSync(path.join(os.tmpdir(), "upload-test-"));
     try {
       const imageBytes = Buffer.from("fake-image-data");
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        arrayBuffer: () =>
-          Promise.resolve(
-            imageBytes.buffer.slice(imageBytes.byteOffset, imageBytes.byteOffset + imageBytes.byteLength),
-          ),
-        headers: new Headers({ "content-type": "image/png" }),
-      });
+      mockFetch.mockResolvedValueOnce(new Response(imageBytes, { headers: { "content-type": "image/png" } }));
       const filePath = await downloadRemoteImageToTemp("https://example.com/photo.png", tmpDir);
       expect(filePath).toContain(tmpDir);
       expect(filePath).toMatch(/\.png$/);
@@ -61,15 +54,29 @@ describe("downloadRemoteImageToTemp", () => {
     }
   });
 
+  it("does not fetch or save when the guarded download denies the target", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "upload-denied-test-"));
+    try {
+      mockFetch.mockResolvedValueOnce(new Response("synthetic image"));
+      await expect(downloadRemoteImageToTemp("https://localhost/photo.png", tmpDir)).rejects.toThrow("blocked");
+      expect(mockFetch).not.toHaveBeenCalled();
+      expect(await fs.readdir(tmpDir)).toEqual([]);
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it("throws on non-ok response", async () => {
-    mockFetch.mockResolvedValueOnce({
-      ok: false,
-      status: 404,
-      statusText: "Not Found",
-    });
-    await expect(downloadRemoteImageToTemp("https://example.com/missing.png", "/tmp/test")).rejects.toThrow(
-      "remote media download failed",
-    );
+    mockFetch.mockResolvedValueOnce(new Response("synthetic error body", { status: 404 }));
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "upload-missing-test-"));
+    try {
+      await expect(downloadRemoteImageToTemp("https://example.com/missing.png", tmpDir)).rejects.toThrow(
+        "remote media download failed: status=404",
+      );
+      expect(await fs.readdir(tmpDir)).toEqual([]);
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });
 

@@ -5,9 +5,9 @@ import type { WeixinApiOptions } from "../api/api.js";
 import { getUploadUrl } from "../api/api.js";
 import { UploadMediaType } from "../api/types.js";
 import { getExtensionFromContentTypeOrUrl } from "../media/mime.js";
+import { downloadRemoteMedia, WEIXIN_MEDIA_MAX_BYTES } from "../media/remote-download.js";
 import { logger } from "../util/logger.js";
 import { tempFileName } from "../util/random.js";
-import { redactError, redactUrl } from "../util/redact.js";
 import { aesEcbPaddedSize } from "./aes-ecb.js";
 import { uploadBufferToCdn } from "./cdn-upload.js";
 
@@ -28,29 +28,13 @@ export type UploadedFileInfo = {
  * Returns the local file path; extension is inferred from Content-Type / URL.
  */
 export async function downloadRemoteImageToTemp(url: string, destDir: string): Promise<string> {
-  logger.debug(`downloadRemoteImageToTemp: fetching url=${redactUrl(url)}`);
-  let res: Response;
-  try {
-    res = await fetch(url);
-  } catch (err) {
-    const cause = (err as NodeJS.ErrnoException).cause ?? (err as NodeJS.ErrnoException).code ?? "";
-    logger.error(
-      `downloadRemoteImageToTemp: fetch network error url=${redactUrl(url)} error=${redactError(err)} hasCause=${Boolean(cause)}`,
-    );
-    throw err;
-  }
-  if (!res.ok) {
-    const msg = `remote media download failed: status=${res.status} url=${redactUrl(url)}`;
-    logger.error(`downloadRemoteImageToTemp: ${msg}`);
-    throw new Error(msg);
-  }
-  const buf = Buffer.from(await res.arrayBuffer());
-  logger.debug(`downloadRemoteImageToTemp: downloaded ${buf.length} bytes`);
+  const { buffer, contentType } = await downloadRemoteMedia(url, WEIXIN_MEDIA_MAX_BYTES, "remote media");
+  logger.debug(`downloadRemoteImageToTemp: downloaded ${buffer.length} bytes`);
   await fs.mkdir(destDir, { recursive: true });
-  const ext = getExtensionFromContentTypeOrUrl(res.headers.get("content-type"), url);
+  const ext = getExtensionFromContentTypeOrUrl(contentType, url);
   const name = tempFileName("weixin-remote", ext);
   const filePath = path.join(destDir, name);
-  await fs.writeFile(filePath, buf);
+  await fs.writeFile(filePath, buffer);
   logger.debug(`downloadRemoteImageToTemp: saved ext=${ext}`);
   return filePath;
 }

@@ -1,4 +1,9 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { saveWeixinAccount } from "../auth/accounts.js";
+import { registerUserInFrameworkStore } from "../auth/pairing.js";
 
 import {
   commandOwnerAllowFromForHost,
@@ -203,47 +208,60 @@ describe("sender access host boundary", () => {
     expect(resolveIngress.mock.calls[2]?.[0]).not.toHaveProperty("command");
   });
 
-  it("admits an empty pairing store and still rejects an unlisted sender when the store is populated", async () => {
-    const resolveIngress = vi.fn(async () => ({
-      ingress: { decision: "allow" },
-      commandAccess: { authorized: false },
-    }));
-    const detection = {
-      shouldComputeCommandAuthorized: () => false,
-      isControlCommandMessage: () => false,
-    };
+  it("requires a listed sender on the legacy path, even when the store is empty", async () => {
+    const resolveAccess = (allowFrom: string[]) =>
+      resolveWeixinSenderAccess(
+        {
+          accountId: "account-test",
+          senderId: "user-allowed",
+          rawBody: "hello",
+          config: {},
+          commands: { shouldComputeCommandAuthorized: () => false },
+          readAllowFromStore: async () => allowFrom,
+        },
+        {
+          loadLegacy: async () => ({
+            resolveSenderCommandAuthorizationWithRuntime: async ({
+              senderId,
+              isSenderAllowed,
+              readAllowFromStore,
+            }) => ({
+              senderAllowedForCommands: isSenderAllowed(senderId, await readAllowFromStore()),
+            }),
+            resolveDirectDmAuthorizationOutcome: ({ senderAllowedForCommands }) =>
+              senderAllowedForCommands ? "allowed" : "unauthorized",
+          }),
+        },
+      );
 
-    await resolveWeixinSenderAccess(
-      {
-        accountId: "account-test",
-        senderId: "user-token-only",
-        rawBody: "hello",
-        config: {},
-        readAllowFromStore: async () => [],
-      },
-      {
-        loadLegacy: async () => null,
-        loadCommandDetection: async () => detection,
-        resolveIngress: resolveIngress as never,
-      },
-    );
-    await resolveWeixinSenderAccess(
-      {
-        accountId: "account-test",
-        senderId: "user-blocked",
-        rawBody: "hello",
-        config: {},
-        readAllowFromStore: async () => ["user-allowed"],
-      },
-      {
-        loadLegacy: async () => null,
-        loadCommandDetection: async () => detection,
-        resolveIngress: resolveIngress as never,
-      },
-    );
+    await expect(resolveAccess([])).resolves.toEqual({ dropped: true, commandAuthorized: false });
+    await expect(resolveAccess(["user-other"])).resolves.toEqual({ dropped: true, commandAuthorized: false });
+    await expect(resolveAccess(["user-allowed"])).resolves.toEqual({ dropped: false, commandAuthorized: false });
+  });
 
-    expect(resolveIngress).toHaveBeenNthCalledWith(1, expect.objectContaining({ allowFrom: ["user-token-only"] }));
-    expect(resolveIngress).toHaveBeenNthCalledWith(2, expect.objectContaining({ allowFrom: [] }));
+  it("uses the saved owner only when that account has no paired senders", async () => {
+    const stateDir = await mkdtemp(path.join(tmpdir(), "weixin-sender-access-"));
+    vi.stubEnv("OPENCLAW_STATE_DIR", stateDir);
+    vi.stubEnv("OPENCLAW_OAUTH_DIR", path.join(stateDir, "credentials"));
+    try {
+      saveWeixinAccount("account-with-owner", { userId: "user-owner" });
+      saveWeixinAccount("account-without-owner", { token: "synthetic-token" });
+      const resolveAccess = (accountId: string, senderId: string) =>
+        resolveWeixinSenderAccess(
+          { accountId, senderId, rawBody: "hello", config: {} },
+          { loadLegacy: async () => null },
+        );
+
+      expect((await resolveAccess("account-with-owner", "user-owner")).dropped).toBe(false);
+      expect((await resolveAccess("account-without-owner", "user-owner")).dropped).toBe(true);
+
+      await registerUserInFrameworkStore({ accountId: "account-with-owner", userId: "user-paired" });
+      expect((await resolveAccess("account-with-owner", "user-paired")).dropped).toBe(false);
+      expect((await resolveAccess("account-with-owner", "user-owner")).dropped).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(stateDir, { recursive: true, force: true });
+    }
   });
 
   it("passes a restrictive command owner list only for messages the host treats as commands", async () => {
@@ -388,8 +406,8 @@ describe("sender access host boundary", () => {
     await expect(listed("hello /status")).resolves.toEqual({ dropped: false, commandAuthorized: true });
     await expect(listed("stop")).resolves.toEqual({ dropped: false, commandAuthorized: true });
     expect(unlisted).toEqual({ dropped: true, commandAuthorized: false });
-    expect(emptyStore).toEqual({ dropped: false, commandAuthorized: false });
-    expect(emptyStoreCommand).toEqual({ dropped: false, commandAuthorized: true });
+    expect(emptyStore).toEqual({ dropped: true, commandAuthorized: false });
+    expect(emptyStoreCommand).toEqual({ dropped: true, commandAuthorized: false });
     expect(emptyStoreRestricted).toEqual({ dropped: true, commandAuthorized: false });
     expect(restricted).toEqual({ dropped: true, commandAuthorized: false });
   });

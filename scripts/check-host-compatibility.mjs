@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -369,6 +370,8 @@ export async function checkHostCompatibility(rootDirectory = process.cwd()) {
     "./plugin-sdk/temp-path",
     "./plugin-sdk/file-lock",
     "./plugin-sdk/channel-ingress-runtime",
+    "./plugin-sdk/media-runtime",
+    "./plugin-sdk/ssrf-runtime",
     "./plugin-sdk/runtime-config-snapshot",
     "./plugin-sdk/config-mutation",
   ]) {
@@ -482,6 +485,16 @@ export async function checkHostCompatibility(rootDirectory = process.cwd()) {
       { senderId: "user-blocked", rawBody: "/help" },
       { dropped: true, commandAuthorized: false },
     ],
+    [
+      "empty pairing store ordinary text",
+      { senderId: "user-token-only", rawBody: "hello", readAllowFromStore: async () => [] },
+      { dropped: true, commandAuthorized: false },
+    ],
+    [
+      "empty pairing store control command",
+      { senderId: "user-token-only", rawBody: "/help", readAllowFromStore: async () => [] },
+      { dropped: true, commandAuthorized: false },
+    ],
   ];
   for (const [label, input, expected] of cases) {
     const actual = await resolveWeixinSenderAccess({ ...accessParams, ...input });
@@ -490,50 +503,6 @@ export async function checkHostCompatibility(rootDirectory = process.cwd()) {
         `OpenClaw ${hostPackage.version} ${label} returned ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`,
       );
     }
-  }
-  const emptyStore = await resolveWeixinSenderAccess({
-    ...accessParams,
-    senderId: "user-token-only",
-    rawBody: "hello",
-    readAllowFromStore: async () => [],
-  });
-  if (emptyStore.dropped || emptyStore.commandAuthorized) {
-    throw new Error(
-      `OpenClaw ${hostPackage.version} empty pairing store ordinary text returned ${JSON.stringify(emptyStore)}`,
-    );
-  }
-  const emptyStoreCommand = await resolveWeixinSenderAccess({
-    ...accessParams,
-    senderId: "user-token-only",
-    rawBody: "/help",
-    readAllowFromStore: async () => [],
-  });
-  const emptyStoreRestricted = await resolveWeixinSenderAccess({
-    ...accessParams,
-    senderId: "user-token-only",
-    rawBody: "/help",
-    config: { commands: { ownerAllowFrom: ["user-owner"] } },
-    readAllowFromStore: async () => [],
-  });
-  if (legacyCommandAuth) {
-    // Legacy command-auth admits an empty store but does not treat that as a configured
-    // command allowlist, and it ignores commands.ownerAllowFrom.
-    if (
-      emptyStoreCommand.dropped ||
-      emptyStoreCommand.commandAuthorized ||
-      !isDeepStrictEqual(emptyStoreRestricted, emptyStoreCommand)
-    ) {
-      throw new Error(
-        `OpenClaw ${hostPackage.version} legacy empty-store command authorization returned ${JSON.stringify({ emptyStoreCommand, emptyStoreRestricted })}`,
-      );
-    }
-  } else if (
-    !isDeepStrictEqual(emptyStoreCommand, { dropped: false, commandAuthorized: true }) ||
-    !isDeepStrictEqual(emptyStoreRestricted, { dropped: true, commandAuthorized: false })
-  ) {
-    throw new Error(
-      `OpenClaw ${hostPackage.version} ingress empty-store command authorization returned ${JSON.stringify({ emptyStoreCommand, emptyStoreRestricted })}`,
-    );
   }
   if (!legacyCommandAuth) {
     const restricted = await resolveWeixinSenderAccess({
@@ -548,6 +517,30 @@ export async function checkHostCompatibility(rootDirectory = process.cwd()) {
       );
     }
   }
+
+  const { downloadRemoteMedia } = await import(
+    pathToFileURL(path.join(rootDirectory, "dist", "src", "media", "remote-download.js")).href
+  );
+  try {
+    await downloadRemoteMedia("https://localhost/media", 4, "compatibility media");
+    throw new Error("guarded download unexpectedly succeeded");
+  } catch (error) {
+    if (error?.message !== "compatibility media download blocked") {
+      throw new Error(`OpenClaw ${hostPackage.version} did not enforce the guarded media policy`);
+    }
+  }
+  const { readResponseWithLimit } = await import("openclaw/plugin-sdk/media-runtime");
+  const overflow = new Error("compatibility media exceeds size limit");
+  const readOptions = { onOverflow: () => overflow, chunkTimeoutMs: 60_000 };
+  const bytes = await readResponseWithLimit(new Response("test"), 4, readOptions);
+  if (!Buffer.isBuffer(bytes) || bytes.toString() !== "test") {
+    throw new Error(`OpenClaw ${hostPackage.version} did not return the expected bounded media buffer`);
+  }
+  await rejects(
+    readResponseWithLimit(new Response("test!"), 4, readOptions),
+    (error) => error === overflow,
+    `OpenClaw ${hostPackage.version} did not report the expected media overflow error`,
+  );
 
   const changedModule =
     process.env.OPENCLAW_CHANGED_MODULE?.trim() || path.join("dist", "src", "messaging", "process-message.js");
