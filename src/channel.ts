@@ -206,7 +206,7 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
 
       const mediaUrl = ctx.mediaUrl;
       const text = ctx.text ?? "";
-      const contextToken = getContextToken(storageAccountId, ctx.to);
+      let contextToken = getContextToken(storageAccountId, ctx.to);
 
       if (mediaUrl && (isLocalFilePath(mediaUrl) || isRemoteUrl(mediaUrl))) {
         if (!contextToken) {
@@ -221,6 +221,11 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
           aLog.debug("sendMedia: downloading remote media");
           filePath = await downloadRemoteImageToTemp(mediaUrl, MEDIA_OUTBOUND_TEMP_DIR);
           aLog.debug("sendMedia: remote media downloaded");
+          contextToken = getContextToken(storageAccountId, ctx.to);
+          if (!contextToken) {
+            aLog.error("sendMedia: contextToken missing after remote download");
+            throw new Error("weixin: contextToken missing; ask the recipient to message the bot before sending media");
+          }
         }
         const result = await sendWeixinMediaFile({
           filePath,

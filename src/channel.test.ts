@@ -408,6 +408,68 @@ describe("weixinPlugin outbound account resolution", () => {
     expect(mocks.sendMedia).not.toHaveBeenCalled();
   });
 
+  it("re-reads a refreshed context token after awaiting a remote media download", async () => {
+    const download = createDeferred<string>();
+    mocks.downloadRemote.mockReturnValueOnce(download.promise);
+    mocks.getContextToken.mockReturnValue("context-token-old");
+
+    const pending = requireSendMedia()({
+      cfg,
+      to: recipient,
+      text: "caption",
+      mediaUrl: "https://media.example.test/reply.png",
+      accountId: "account-a",
+    });
+
+    await vi.waitFor(() => expect(mocks.downloadRemote).toHaveBeenCalledOnce());
+    mocks.getContextToken.mockReturnValue("context-token-refreshed");
+    download.resolve("C:\\synthetic\\remote.png");
+
+    await expect(pending).resolves.toEqual({ channel: "openclaw-weixin", messageId: "media-message-test" });
+    expect(mocks.sendMedia).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        opts: expect.objectContaining({ contextToken: "context-token-refreshed" }),
+      }),
+    );
+  });
+
+  it("rejects before upload if the context token disappears during a remote media download", async () => {
+    const download = createDeferred<string>();
+    mocks.downloadRemote.mockReturnValueOnce(download.promise);
+    mocks.getContextToken.mockReturnValue("context-token-old");
+
+    const pending = requireSendMedia()({
+      cfg,
+      to: recipient,
+      text: "caption",
+      mediaUrl: "https://media.example.test/reply.png",
+      accountId: "account-a",
+    });
+
+    await vi.waitFor(() => expect(mocks.downloadRemote).toHaveBeenCalledOnce());
+    mocks.getContextToken.mockReturnValue(undefined);
+    download.resolve("C:\\synthetic\\remote.png");
+
+    await expect(pending).rejects.toThrow("contextToken missing");
+    expect(mocks.sendMedia).not.toHaveBeenCalled();
+  });
+
+  it("rejects a missing context token before starting a remote media download", async () => {
+    mocks.getContextToken.mockReturnValue(undefined);
+
+    await expect(
+      requireSendMedia()({
+        cfg,
+        to: recipient,
+        text: "caption",
+        mediaUrl: "https://media.example.test/reply.png",
+        accountId: "account-a",
+      }),
+    ).rejects.toThrow("contextToken missing");
+    expect(mocks.downloadRemote).not.toHaveBeenCalled();
+    expect(mocks.sendMedia).not.toHaveBeenCalled();
+  });
+
   it.each(["text", "media", "download"] as const)(
     "propagates %s failure without a second hook emission",
     async (kind) => {
