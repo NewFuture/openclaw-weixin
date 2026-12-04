@@ -6,6 +6,8 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [3.3.3] - 2026-12-04
+
 ### Fixed
 
 - **Direct-message access:** Accounts with neither a paired sender nor a saved
