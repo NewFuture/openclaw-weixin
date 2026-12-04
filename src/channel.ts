@@ -7,6 +7,7 @@ import type { ResolvedWeixinAccount } from "./auth/accounts.js";
 import {
   DEFAULT_BASE_URL,
   listWeixinAccountIds,
+  listWeixinOutboundAccounts,
   loadWeixinAccount,
   migrateBoundAccountToAlias,
   persistWeixinLoginAccounts,
@@ -62,13 +63,12 @@ function resolveLocalPath(mediaUrl: string): string {
  * unreadable candidate snapshots rather than guessing.
  */
 function resolveOutboundAccount(cfg: OpenClawConfig, to: string): ResolvedWeixinAccount {
-  const allIds = listWeixinAccountIds(cfg);
-
-  if (allIds.length === 0) {
+  const registered = listWeixinOutboundAccounts(cfg);
+  if (registered.length === 0) {
     throw new Error(`weixin: no accounts registered — run \`openclaw channels login --channel openclaw-weixin\``);
   }
 
-  const accounts = allIds.map((id) => resolveWeixinAccount(cfg, id)).filter((account) => account.enabled);
+  const accounts = registered.filter((account) => account.enabled);
   if (accounts.length === 0) {
     throw new Error("weixin: no enabled accounts for outbound delivery");
   }

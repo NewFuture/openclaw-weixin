@@ -68,6 +68,8 @@ vi.mock("./auth/accounts.js", () => ({
   CDN_BASE_URL: "https://cdn.example.test",
   DEFAULT_BASE_URL: "https://api.example.test",
   listWeixinAccountIds: mocks.listAccountIds,
+  listWeixinOutboundAccounts: (cfg: OpenClawConfig) =>
+    mocks.listAccountIds(cfg).map((id) => mocks.resolveAccount(cfg, id)),
   loadWeixinAccount: vi.fn(),
   persistWeixinLoginAccounts: mocks.persistLoginAccounts,
   migrateBoundAccountToAlias: mocks.migrateBoundAccount,
