@@ -461,6 +461,13 @@ function completePendingLogin(
   if (pending.staleAccounts === undefined) {
     writeJsonFileAtomic(filePath, { ...data, pendingStaleAccountCleanup: { ...pending, staleAccounts } });
   }
+  if (staleAccounts.length > 0) {
+    const aliases = loadAccountAliasMap(true);
+    for (const target of staleAccounts) {
+      const conflict = staleAccountConflict(target, userId, aliases);
+      if (conflict) throw new Error(`weixin: ${conflict}; re-login with a fresh QR`);
+    }
+  }
 
   if (aliasId) {
     assertAliasCredentialCompatible(aliasId, token);
