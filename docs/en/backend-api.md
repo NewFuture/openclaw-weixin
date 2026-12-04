@@ -72,10 +72,11 @@ Content-Type: application/json
 ```
 
 `local_token_list` contains up to 10 local `bot_token` values from the most
-recently registered accounts; it is empty when no local credentials exist. The
-backend uses the list to recognize bots already bound to this OpenClaw and may
-respond with `binded_redirect`. Every token in the list is sensitive; never put
-a real value in logs or examples.
+recently registered accounts with a paired sender or saved owner. The backend
+uses the list to recognize bots already bound to this OpenClaw and may respond
+with `binded_redirect`. Accounts without sender authorization are omitted so
+they can receive a new confirmation. Every token in the list is sensitive;
+never put a real value in logs or examples.
 
 The response contains an opaque `qrcode` identifier and
 `qrcode_img_content`, the URL rendered as the QR code. Poll

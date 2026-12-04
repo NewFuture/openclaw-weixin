@@ -8,6 +8,12 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Fixed
 
+- **Direct-message access:** Accounts with neither a paired sender nor a saved
+  owner no longer accept inbound messages. Local commands and media downloads
+  run only after sender authorization. Token-only accounts can save the owner
+  by scanning the login QR code again and completing confirmation.
+- **Media downloads:** Inbound CDN and outbound remote media use OpenClaw's
+  guarded fetch and enforce download size and time limits.
 - **Development and packaging:** Pin OpenClaw `2026.12.2` and audit the latest stable December
   patch. Update the ClawHub archive reader to `tar` 8 and upgrade the audited host's `ws` dependency.
   The minimum supported OpenClaw and Node.js versions do not change.

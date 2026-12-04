@@ -5,9 +5,8 @@ import type { WeixinInboundMediaOpts } from "../messaging/inbound.js";
 import { logger } from "../util/logger.js";
 import { redactError } from "../util/redact.js";
 import { getMimeFromFilename } from "./mime.js";
+import { WEIXIN_MEDIA_MAX_BYTES } from "./remote-download.js";
 import { silkToWav } from "./silk-transcode.js";
-
-const WEIXIN_MEDIA_MAX_BYTES = 100 * 1024 * 1024;
 
 /** Persist a buffer via the framework's unified media store. */
 type SaveMediaFn = (

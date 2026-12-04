@@ -59,11 +59,17 @@ sequenceDiagram
   Backend-->>Monitor: 消息与下一游标
   Monitor->>Monitor: 持久化游标与账号级 context token
   Monitor->>Processor: 调度消息
-  Processor->>Processor: 处理斜杠命令或下载媒体
-  Processor->>Runtime: 授权发送者并解析 agent 路由
+  Processor->>Runtime: 授权发送者
+  opt 发送者通过鉴权
+  Processor->>Processor: 如有本地斜杠命令则处理
+  opt 未由本地命令处理
+  Processor->>Runtime: 解析 agent 路由
+  Processor->>Processor: 如有媒体则下载
   Processor->>Runtime: 构建公开入站上下文并分派 turn
   Runtime->>Runtime: 记录会话并管理回复 dispatcher
   Runtime-->>Processor: 文本、媒体与条目生命周期事件
+  end
+  end
 ```
 
 普通消息会串行处理，直到 OpenClaw 接受当前 turn；随后轮询即可接纳下一条消息。插件
@@ -73,7 +79,8 @@ sequenceDiagram
 不存在时使用公开的旧版 `inbound.dispatchReply`。两条路径均将会话记录和 dispatcher
 清理交给宿主，失败不会改走另一契约重试。OpenClaw 2026.6.1 下限和账号级状态不变。2026.10.1 之前的宿主仍通过旧版
 command-auth 助手做私聊鉴权；2026.10.1 及之后移除了该子路径，因此改用
-`resolveChannelMessageIngress`，丢弃决定保持一致。命令识别使用宿主助手，包括行内命令和中止触发词。空的配对存储仍放行发送者，与之前的 command-auth 回调一致。延后回复的进度发送器保留到宿主完成回调触发，而非初次分派返回时关闭。
+`resolveChannelMessageIngress`，丢弃决定保持一致。命令识别使用宿主助手，包括行内命令和中止触发词。
+配对列表为空时回退到该账号保存的所有者；两者均无时拒绝入站消息。延后回复的进度发送器保留到宿主完成回调触发，而非初次分派返回时关闭。
 
 ## 出站流程
 
@@ -136,6 +143,7 @@ flowchart LR
 - token 过期后，该账号的所有请求都会暂停，之后才恢复轮询。
 - 长轮询接收 Gateway 中止信号，因此停止或重载无需等待服务端超时。
 - 媒体日志必须隐去 URL 和加密查询参数。
+- 入站 CDN 和出站远程媒体均通过宿主的受保护请求和限量响应读取接口下载，响应头与响应体共用同一下载时限。
 - 测试和示例使用 `account-1`、`user-1` 等合成 ID。
 
 ## 测试接缝

@@ -294,12 +294,15 @@ describe("syncContent", () => {
 
   it("documents current backend and outbound behavior in both locales", async () => {
     const chineseBackend = await readFile(path.join(contentDir, "backend-api.md"), "utf8");
-    assert.match(chineseBackend, /`local_token_list` 最多包含账号索引中最近注册的 10 个本地 `bot_token`/);
+    assert.match(chineseBackend, /`local_token_list` 最多包含最近注册且已有配对发送者或已保存所有者的 10 个账号/);
     assert.match(chineseBackend, /当前插件始终传入 `no_need_thumb: true`，只上传原始媒体/);
     assert.doesNotMatch(chineseBackend, /获取 `upload_param` 和\s+`thumb_upload_param`/);
 
     const englishBackend = await readFile(path.join(contentDir, "en", "backend-api.md"), "utf8");
-    assert.match(englishBackend, /`local_token_list` contains up to 10 local `bot_token` values/);
+    assert.match(
+      englishBackend,
+      /`local_token_list` contains up to 10 local `bot_token` values from the most\s+recently registered accounts with a paired sender or saved owner/,
+    );
     assert.match(
       englishBackend,
       /current plugin always sends `no_need_thumb: true`, uploads only the original\s+media/,

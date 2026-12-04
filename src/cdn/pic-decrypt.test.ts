@@ -14,7 +14,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../util/logger.js", () => ({ logger: mocks.logger }));
-vi.mock("./aes-ecb.js", () => ({ decryptAesEcb: mocks.decryptAesEcb }));
+vi.mock("./aes-ecb.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./aes-ecb.js")>()),
+  decryptAesEcb: mocks.decryptAesEcb,
+}));
 
 import { downloadAndDecryptBuffer, downloadPlainCdnBuffer } from "./pic-decrypt.js";
 
@@ -75,7 +78,56 @@ describe("CDN downloads", () => {
     );
 
     expect(result).toEqual(Buffer.from(bytes));
-    expect(fetchMock).toHaveBeenCalledWith("https://cdn.example.test/download?synthetic=1");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://cdn.example.test/download?synthetic=1",
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
+
+  it("rejects oversized ciphertext before it can reach decryption", async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    const response = new Response(body, {
+      headers: { "content-length": String(100 * 1024 * 1024 + 17) },
+    });
+    const arrayBuffer = vi.spyOn(response, "arrayBuffer").mockResolvedValue(new ArrayBuffer(16));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+
+    await expect(
+      downloadAndDecryptBuffer(
+        "unused-query",
+        Buffer.alloc(16).toString("base64"),
+        "https://cdn.example.test",
+        "inbound image",
+        "https://cdn.example.test/download",
+      ),
+    ).rejects.toThrow("size limit");
+    expect(mocks.decryptAesEcb).not.toHaveBeenCalled();
+    expect(arrayBuffer).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("enforces the plaintext limit after allowing for encryption padding", async () => {
+    const maxBytes = 100 * 1024 * 1024;
+    const overLimit = Buffer.alloc(maxBytes + 1);
+    const exactLimit = overLimit.subarray(0, maxBytes);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(new Response(new Uint8Array(16)))),
+    );
+    mocks.decryptAesEcb.mockReturnValueOnce(exactLimit).mockReturnValueOnce(overLimit);
+    const download = () =>
+      downloadAndDecryptBuffer(
+        "unused-query",
+        Buffer.alloc(16).toString("base64"),
+        "https://cdn.example.test",
+        "inbound file",
+        "https://cdn.example.test/download",
+      );
+
+    const downloadedSize = async () => (await download()).byteLength;
+    await expect(downloadedSize()).resolves.toBe(maxBytes);
+    await expect(downloadedSize()).rejects.toThrow("plaintext exceeds size limit");
   });
 
   it("reports a non-success CDN response when body cleanup fails", async () => {
@@ -93,7 +145,7 @@ describe("CDN downloads", () => {
       "inbound image",
       "https://cdn.example.test/download",
     );
-    await expect(download).rejects.toThrow(/^inbound image: CDN download failed status=403$/);
+    await expect(download).rejects.toThrow(/^inbound image download failed: status=403$/);
     expect(mocks.logger.debug.mock.calls.flat().join(" ")).not.toContain(bodyError);
   });
 });

@@ -12,13 +12,14 @@ import { downloadRemoteImageToTemp } from "../cdn/upload.js";
 import { resolveWeixinBlockStreamingEnabled } from "../config/block-streaming.js";
 import { resolveReplyProgressMessagesEnabled } from "../config/reply-progress.js";
 import { downloadMediaFromItem } from "../media/media-download.js";
+import { MediaDownloadError } from "../media/remote-download.js";
 import { logger } from "../util/logger.js";
 import { redactError, redactToken } from "../util/redact.js";
 
 import { isDebugMode } from "./debug-mode.js";
 import { sendWeixinErrorNotice } from "./error-notice.js";
 import type { WeixinInboundMediaOpts } from "./inbound.js";
-import { getContextTokenFromMsgContext, isMediaItem, weixinMessageToMsgContext } from "./inbound.js";
+import { bodyFromItemList, getContextTokenFromMsgContext, isMediaItem, weixinMessageToMsgContext } from "./inbound.js";
 import { dispatchWeixinInboundTurn, type WeixinInboundRuntime, type WeixinInboundTurn } from "./inbound-turn.js";
 import { StreamingMarkdownFilter } from "./markdown-filter.js";
 import { sendWeixinWithHooks } from "./outbound-hooks.js";
@@ -69,12 +70,8 @@ function extractTextBody(itemList?: import("../api/types.js").MessageItem[]): st
 }
 
 /**
- * Process a single inbound message: resolve route → download media → authorize → dispatch reply.
- * Route is resolved first so the agentId can isolate media under
- * `weixin/<agentId>/inbound` in the framework media store, preventing one agent
- * from observing another agent's inbound files. Authorization still gates
- * dispatch — `route` is reused for session/ctx bookkeeping but is not consulted
- * for accept/reject decisions.
+ * Authorize the sender before handling a local command or preparing a reply.
+ * Resolve the route before downloading media so the host media store stays agent-scoped.
  * Extracted from the monitor loop to keep monitoring and message handling separate.
  */
 export async function processOneMessage(full: WeixinMessage, deps: ProcessMessageDeps): Promise<void> {
@@ -92,11 +89,25 @@ export async function processOneMessage(full: WeixinMessage, deps: ProcessMessag
   const debugTs: Record<string, number> = { received: receivedAt };
 
   const textBody = extractTextBody(full.item_list);
+  const rawBody = textBody.trim() || bodyFromItemList(full.item_list).trim();
+  const senderId = full.from_user_id ?? "";
+  const { commandAuthorized, dropped } = await resolveWeixinSenderAccess({
+    accountId: deps.accountId,
+    senderId,
+    rawBody,
+    config: deps.config,
+    commands: deps.channelRuntime.commands,
+  });
+  if (dropped) {
+    logger.info(`authorization: dropping message from=${redactToken(senderId)} outcome=denied`);
+    return;
+  }
+
   if (textBody.startsWith("/")) {
     const slashResult = await handleSlashCommand(
       textBody,
       {
-        to: full.from_user_id ?? "",
+        to: senderId,
         contextToken: full.context_token,
         baseUrl: deps.baseUrl,
         token: deps.token,
@@ -123,10 +134,6 @@ export async function processOneMessage(full: WeixinMessage, deps: ProcessMessag
     );
   }
 
-  // Resolve the agent route early so downloadMedia can place the file under a
-  // per-agent subdirectory in the framework media store. Authorization still
-  // gates dispatch below; the early route resolution only drives storage scoping.
-  const senderId = full.from_user_id ?? "";
   const routeAccountId = deps.routeAccountId?.trim() || deps.accountId;
   const route = deps.channelRuntime.routing.resolveAgentRoute({
     cfg: deps.config,
@@ -207,23 +214,6 @@ export async function processOneMessage(full: WeixinMessage, deps: ProcessMessag
   }
 
   const ctx = weixinMessageToMsgContext(full, deps.accountId, mediaOpts);
-
-  // --- Framework command authorization ---
-  const rawBody = textBody.trim() || (ctx.Body?.trim() ?? "");
-
-  const senderAccess = await resolveWeixinSenderAccess({
-    accountId: deps.accountId,
-    senderId,
-    rawBody,
-    config: deps.config,
-    commands: deps.channelRuntime.commands,
-  });
-  const { commandAuthorized } = senderAccess;
-
-  if (senderAccess.dropped) {
-    logger.info(`authorization: dropping message from=${redactToken(senderId)} outcome=denied`);
-    return;
-  }
 
   const unavailableVoiceCount =
     full.item_list?.filter(
@@ -370,7 +360,11 @@ export async function processOneMessage(full: WeixinMessage, deps: ProcessMessag
       deps.errLog(`weixin reply ${info.kind}: ${redactError(err)}`);
       const errMsg = err instanceof Error ? err.message : String(err);
       let notice: string;
-      if (errMsg.includes("remote media download failed") || errMsg.includes("fetch")) {
+      if (
+        err instanceof MediaDownloadError ||
+        errMsg.includes("remote media download failed") ||
+        errMsg.includes("fetch")
+      ) {
         notice = `⚠️ 媒体文件下载失败，请检查链接是否可访问。`;
       } else if (errMsg.includes("getUploadUrl") || errMsg.includes("CDN upload") || errMsg.includes("upload_param")) {
         notice = `⚠️ 媒体文件上传失败，请稍后重试。`;
