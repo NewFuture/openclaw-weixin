@@ -863,6 +863,57 @@ describe("persistWeixinLoginAccounts", () => {
     expect(loadWeixinAccount("other-alias")?.token).toBe("tok-other");
   });
 
+  it("rejects cleanup recovery when a recorded target is rebound to another primary", () => {
+    saveWeixinAccount("legacy-target", { token: "tok-old", userId: "test-owner" });
+    registerWeixinAccountId("legacy-target");
+    saveWeixinAccount("other-primary", { token: "tok-other", userId: "other-owner" });
+    registerWeixinAccountId("other-primary");
+    expect(() =>
+      persistWeixinLoginAccounts({
+        botAccountId: "new@im.bot",
+        token: "tok-new",
+        userId: "test-owner",
+        onClearContextTokens: () => {
+          throw new Error("synthetic context cleanup failure");
+        },
+      }),
+    ).toThrow("synthetic context cleanup failure");
+
+    bindWeixinAccountAlias("legacy-target", "other-primary");
+    const indexBeforeRetry = listIndexedWeixinAccountIds();
+
+    expect(() => migrateBoundAccountToAlias({ requestedAccountId: "default" })).toThrow("bound to another primary");
+    expect(loadWeixinAccount("legacy-target")?.token).toBe("tok-old");
+    expect(loadWeixinAccount("other-primary")?.token).toBe("tok-other");
+    expect(listIndexedWeixinAccountIds()).toEqual(indexBeforeRetry);
+    expect(loadWeixinAccount("new-im-bot")).toHaveProperty("pendingStaleAccountCleanup");
+  });
+
+  it("removes a matching ownerless bound alias during cleanup and rejects a conflicting token", () => {
+    saveWeixinAccount("old-im-bot", { token: "tok-old", userId: "test-owner" });
+    registerWeixinAccountId("old-im-bot");
+    saveWeixinAccount("ownerless-match", { token: "tok-old" });
+    bindWeixinAccountAlias("ownerless-match", "old-im-bot");
+
+    persistWeixinLoginAccounts({ botAccountId: "new@im.bot", token: "tok-new", userId: "test-owner" });
+
+    expect(loadWeixinAccount("ownerless-match")).toBeNull();
+    expect(loadWeixinAccount("old-im-bot")).toBeNull();
+    expect(listIndexedWeixinAccountIds()).toEqual(["new-im-bot"]);
+    expect(loadWeixinAccount("new-im-bot")).not.toHaveProperty("pendingStaleAccountCleanup");
+
+    saveWeixinAccount("ownerless-conflict", { token: "tok-other-bot" });
+    bindWeixinAccountAlias("ownerless-conflict", "new-im-bot");
+
+    expect(() =>
+      persistWeixinLoginAccounts({ botAccountId: "third@im.bot", token: "tok-third", userId: "test-owner" }),
+    ).toThrow("credentials for another bot");
+    expect(loadWeixinAccount("ownerless-conflict")?.token).toBe("tok-other-bot");
+    expect(loadWeixinAccount("new-im-bot")?.token).toBe("tok-new");
+    expect(listIndexedWeixinAccountIds()).toContain("new-im-bot");
+    expect(loadWeixinAccount("third-im-bot")).toHaveProperty("pendingStaleAccountCleanup");
+  });
+
   it("resolves credentials and config through the alias without renaming the primary", () => {
     persistWeixinLoginAccounts({
       botAccountId: "bot@im.bot",
