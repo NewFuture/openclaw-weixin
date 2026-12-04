@@ -26,6 +26,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.doUnmock("../auth/login-qr.js");
+  vi.doUnmock("openclaw/plugin-sdk/config-mutation");
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   fs.rmSync(stateDir, { recursive: true, force: true });
@@ -363,12 +365,64 @@ describe("context-token-store", () => {
 
     expect(readAccountFile("account-a")).toEqual({ "user-a": "token-stale" });
     expect(store.getContextToken("account-a", "user-a")).toBeUndefined();
-    expect(store.findAccountIdsByContextToken(["account-a"], "user-a")).toEqual([]);
+    writeAccountFile("account-b", { "user-a": "other-token" });
+    expect(() => store.findAccountIdsByContextToken(["account-b", "account-a"], "user-a")).toThrow(
+      "cannot determine which account to use",
+    );
     store.setContextToken("account-a", "user-b", "token-fresh");
     expect(readAccountFile("account-a")).toEqual({ "user-b": "token-fresh" });
     writeAccountFile("account-a", { "user-c": "token-c" });
     expect(store.getContextToken("account-a", "user-c")).toBe("token-c");
   });
+
+  it.each(["default", "test-alias", "new-im-bot"])(
+    "retries pending stale cleanup on an already-connected login for %s",
+    async (id) => {
+      const { loadWeixinAccount, registerWeixinAccountId, saveWeixinAccount } = await import("../auth/accounts.js");
+      saveWeixinAccount("old-im-bot", { token: "old-bot-token", userId: "test-owner" });
+      registerWeixinAccountId("old-im-bot");
+      writeAccountFile("old-im-bot", { "test-recipient": "old-context" });
+      saveWeixinAccount("other-im-bot", { token: "other-bot-token", userId: "other-owner" });
+      registerWeixinAccountId("other-im-bot");
+      const waitForWeixinLogin = vi
+        .fn()
+        .mockResolvedValueOnce({
+          connected: true,
+          accountId: "new@im.bot",
+          botToken: "new-bot-token",
+          userId: "test-owner",
+          message: "confirmed",
+        })
+        .mockResolvedValue({ connected: false, alreadyConnected: true, message: "already connected" });
+      vi.doMock("../auth/login-qr.js", () => ({ waitForWeixinLogin }));
+      const mutateConfigFile = vi.fn(async () => {});
+      vi.doMock("openclaw/plugin-sdk/config-mutation", () => ({ mutateConfigFile }));
+      const getLogin = async () => {
+        const { weixinPlugin } = await import("../channel.js");
+        const login = weixinPlugin.gateway?.loginWithQrWait;
+        if (!login) throw new Error("Weixin QR login adapter is missing");
+        return login;
+      };
+      const request = { accountId: id, timeoutMs: 1000 };
+      const login = await getLogin();
+      vi.spyOn(fs, "unlinkSync").mockImplementationOnce(() => {
+        throw Object.assign(new Error("synthetic unlink failure"), { code: "EACCES" });
+      });
+
+      await expect(login(request)).rejects.toThrow("could not clear stored context tokens");
+      expect(loadWeixinAccount("new-im-bot")?.pendingStaleAccountCleanup).toBe(true);
+      expect(mutateConfigFile).not.toHaveBeenCalled();
+
+      vi.resetModules();
+      await expect((await getLogin())(request)).resolves.toMatchObject({ connected: true });
+
+      const { listIndexedWeixinAccountIds } = await import("../auth/accounts.js");
+      expect(listIndexedWeixinAccountIds()).toEqual(["other-im-bot", "new-im-bot"]);
+      expect(fs.existsSync(accountFilePath("old-im-bot"))).toBe(false);
+      expect(loadWeixinAccount("new-im-bot")).not.toHaveProperty("pendingStaleAccountCleanup");
+      await vi.waitFor(() => expect(mutateConfigFile).toHaveBeenCalledOnce());
+    },
+  );
 
   it("reports failed stale-account cleanup and removes persisted tokens on retry", async () => {
     const { clearStaleAccountsForUserId, listIndexedWeixinAccountIds, registerWeixinAccountId, saveWeixinAccount } =

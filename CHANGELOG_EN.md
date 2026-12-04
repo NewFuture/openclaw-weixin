@@ -14,7 +14,8 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/) format.
 - **Proactive delivery:** On a cache miss, a process that has not started the gateway can load persisted,
   account-scoped context tokens for the requested recipient. Automatic selection considers only enabled accounts;
   ambiguous matches or unreadable token files require an explicit account. Gateway writes replace the persisted
-  snapshot atomically, and stale-account cleanup reports token-file deletion failures.
+  snapshot atomically. Failed stale-account cleanup blocks account inference in that process until the snapshot is
+  replaced or removed, and login can retry the cleanup.
 
 ## [3.3.2] - 2026-10-29
 

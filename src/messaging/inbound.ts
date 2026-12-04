@@ -70,6 +70,7 @@ function persistContextTokens(accountId: string, updatedKey: string): void {
  * Called during gateway startAccount, including hot reloads.
  */
 export function restoreContextTokens(accountId: string): void {
+  if (failedContextTokenClears.has(accountId)) return;
   try {
     const { tokens, invalidRecords } = readContextTokens(accountId);
     if (invalidRecords > 0) logger.warn(`restoreContextTokens: skipped invalidRecords=${invalidRecords}`);
@@ -89,8 +90,6 @@ export function restoreContextTokens(accountId: string): void {
 
 function readContextTokens(accountId: string): { tokens: Map<string, string>; invalidRecords: number } {
   const snapshot = { tokens: new Map<string, string>(), invalidRecords: 0 };
-  // An unsuccessful unlink must not let a later read resurrect cleared tokens.
-  if (failedContextTokenClears.has(accountId)) return snapshot;
   let raw: string;
   try {
     raw = fs.readFileSync(resolveContextTokenFilePath(accountId), "utf-8");
@@ -146,6 +145,8 @@ export function setContextToken(accountId: string, userId: string, token: string
 }
 
 function lookupContextToken(accountId: string, userId: string): { token?: string; unreadable?: true } {
+  // A failed clear is unknown, not proof this account has no matching token.
+  if (failedContextTokenClears.has(accountId)) return { unreadable: true };
   const key = contextTokenKey(accountId, userId);
   let token = contextTokenStore.get(key);
   if (token === undefined) {

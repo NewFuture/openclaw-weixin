@@ -120,7 +120,9 @@ An absent token file is a non-match; an unreadable or malformed file prevents
 automatic selection. Gateway startup skips malformed entries so it can retain
 valid tokens. Snapshots are replaced atomically. If a write fails, a hot reload
 keeps the updated token in memory instead of restoring its older value from disk.
-Stale-account cleanup reports failure if the token file cannot be removed.
+A process that cannot remove a stale account's token file will not read that
+snapshot or treat it as a non-match. A subsequent login can resume cleanup from
+the confirmed account's saved state, without guessing between pending accounts.
 
 ## Persistent state
 
@@ -131,7 +133,7 @@ override applies.
 | --- | --- |
 | `openclaw-weixin/accounts.json` | Registered primary bot-hash account IDs (monitors) |
 | `openclaw-weixin/account-aliases.json` | Optional 1:1 `alias → hash` map for bindings / outbound |
-| `openclaw-weixin/accounts/<accountId>.json` | Token, backend URL, save time, and linked user ID |
+| `openclaw-weixin/accounts/<accountId>.json` | Token, backend URL, save time, linked user ID, and an optional pending stale-account cleanup flag |
 | `openclaw-weixin/accounts/<accountId>.sync.json` | `getUpdates` cursor |
 | `openclaw-weixin/accounts/<accountId>.context-tokens.json` | Recipient context tokens for that account |
 | `openclaw-weixin/replay-dedupe/<accountId>.json` | Inbound getUpdates replay tombstones (24h; newer hosts may map the path to SQLite) |

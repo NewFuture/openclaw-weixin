@@ -16,6 +16,7 @@ const loggerMocks = vi.hoisted(() => ({
 }));
 
 import {
+  bindWeixinAccountAlias,
   clearStaleAccountsForUserId,
   clearWeixinAccount,
   listIndexedWeixinAccountIds,
@@ -365,6 +366,27 @@ describe("clearStaleAccountsForUserId", () => {
     expect(loadWeixinAccount("stale-im-bot")).toBeNull();
     expect(loadWeixinAccount("bot-im-bot")?.token).toBe("tok");
   });
+
+  it("unbinds aliases for completed removals when a later stale account cannot be cleared", () => {
+    for (const id of ["old-first", "old-second"]) {
+      saveWeixinAccount(id, { token: `token-${id}`, userId: "test-owner" });
+      registerWeixinAccountId(id);
+      bindWeixinAccountAlias(`${id}-alias`, id);
+    }
+    const clearContextTokens = (id: string) => {
+      if (id === "old-second") throw new Error("synthetic cleanup failure");
+    };
+
+    expect(() => clearStaleAccountsForUserId("account-current", "test-owner", clearContextTokens)).toThrow(
+      "synthetic cleanup failure",
+    );
+
+    expect(listIndexedWeixinAccountIds()).toEqual(["old-second"]);
+    expect(resolveAliasForPrimaryAccountId("old-first")).toBeNull();
+    expect(resolvePrimaryAccountId("old-second-alias")).toBe("old-second");
+    clearStaleAccountsForUserId("account-current", "test-owner");
+    expect(resolveAliasForPrimaryAccountId("old-second")).toBeNull();
+  });
 });
 
 describe("resolveLoginAccountAlias", () => {
@@ -562,6 +584,18 @@ describe("migrateBoundAccountToAlias", () => {
     expect(migrateBoundAccountToAlias({ requestedAccountId: "default" })).toBeNull();
     expect(migrateBoundAccountToAlias({})).toBeNull();
     expect(listIndexedWeixinAccountIds()).toEqual(["hash-im-bot"]);
+  });
+
+  it("does not guess between pending cleanup targets when an already-connected login has no account", () => {
+    for (const id of ["account-first", "account-second"]) {
+      saveWeixinAccount(id, { token: `token-${id}`, userId: `owner-${id}`, pendingStaleAccountCleanup: true });
+      registerWeixinAccountId(id);
+    }
+
+    expect(() => migrateBoundAccountToAlias({ requestedAccountId: "default" })).toThrow("multiple accounts");
+    expect(listIndexedWeixinAccountIds()).toEqual(["account-first", "account-second"]);
+    expect(loadWeixinAccount("account-first")?.pendingStaleAccountCleanup).toBe(true);
+    expect(loadWeixinAccount("account-second")?.pendingStaleAccountCleanup).toBe(true);
   });
 
   it("binds an unambiguous hash-only account to the requested alias without reindexing", () => {
