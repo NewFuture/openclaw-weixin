@@ -1,3 +1,4 @@
+import { rejects } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -529,10 +530,17 @@ export async function checkHostCompatibility(rootDirectory = process.cwd()) {
     }
   }
   const { readResponseWithLimit } = await import("openclaw/plugin-sdk/media-runtime");
-  const bytes = await readResponseWithLimit(new Response("test"), 4);
+  const overflow = new Error("compatibility media exceeds size limit");
+  const readOptions = { onOverflow: () => overflow, chunkTimeoutMs: 60_000 };
+  const bytes = await readResponseWithLimit(new Response("test"), 4, readOptions);
   if (!Buffer.isBuffer(bytes) || bytes.toString() !== "test") {
     throw new Error(`OpenClaw ${hostPackage.version} did not return the expected bounded media buffer`);
   }
+  await rejects(
+    readResponseWithLimit(new Response("test!"), 4, readOptions),
+    (error) => error === overflow,
+    `OpenClaw ${hostPackage.version} did not report the expected media overflow error`,
+  );
 
   const changedModule =
     process.env.OPENCLAW_CHANGED_MODULE?.trim() || path.join("dist", "src", "messaging", "process-message.js");

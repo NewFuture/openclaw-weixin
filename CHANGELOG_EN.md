@@ -10,7 +10,8 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/) format.
 
 - **Direct-message access:** Accounts with neither a paired sender nor a saved
   owner no longer accept inbound messages. Local commands and media downloads
-  run only after sender authorization.
+  run only after sender authorization. Token-only accounts can save the owner
+  by scanning the login QR code again and completing confirmation.
 - **Media downloads:** Inbound CDN and outbound remote media use OpenClaw's
   guarded fetch and enforce download size and time limits.
 

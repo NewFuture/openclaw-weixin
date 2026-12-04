@@ -50,6 +50,9 @@ export async function downloadAndDecryptBuffer(
   const { buffer: encrypted } = await downloadRemoteMedia(url, aesEcbPaddedSize(WEIXIN_MEDIA_MAX_BYTES), label);
   logger.debug(`${label}: downloaded ${encrypted.byteLength} bytes, decrypting`);
   const decrypted = decryptAesEcb(encrypted, key);
+  if (decrypted.byteLength > WEIXIN_MEDIA_MAX_BYTES) {
+    throw new Error(`${label}: plaintext exceeds size limit (${WEIXIN_MEDIA_MAX_BYTES} bytes)`);
+  }
   logger.debug(`${label}: decrypted ${decrypted.length} bytes`);
   return decrypted;
 }

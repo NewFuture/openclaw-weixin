@@ -1,4 +1,6 @@
+import { fetchWithSsrFGuard } from "openclaw/plugin-sdk/ssrf-runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createDeferred } from "../../test/helpers/deferred.js";
 import { logger } from "../util/logger.js";
 import { downloadRemoteMedia } from "./remote-download.js";
 
@@ -6,12 +8,18 @@ vi.mock("../util/logger.js", () => ({
   logger: { debug: vi.fn(), warn: vi.fn() },
 }));
 
+vi.mock("openclaw/plugin-sdk/ssrf-runtime", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("openclaw/plugin-sdk/ssrf-runtime")>();
+  return { ...actual, fetchWithSsrFGuard: vi.fn(actual.fetchWithSsrFGuard) };
+});
+
 const url = "https://media.example.test/asset?synthetic=private-url";
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
 describe("guarded media downloads", () => {
@@ -87,6 +95,38 @@ describe("guarded media downloads", () => {
     );
     await vi.advanceTimersByTimeAsync(60_000);
     await rejection;
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith("test media download timed out");
+  });
+
+  it("returns at the deadline even if the guard is still waiting, then discards a late response", async () => {
+    vi.useFakeTimers();
+    const pending = createDeferred<Awaited<ReturnType<typeof fetchWithSsrFGuard>>>();
+    const guard = vi.mocked(fetchWithSsrFGuard).mockReturnValueOnce(pending.promise);
+    const cancel = vi.fn();
+    const released = createDeferred();
+    const release = vi.fn(async () => released.resolve());
+    const body = new ReadableStream({ cancel });
+    const response = new Response(body);
+    const read = vi.spyOn(body, "getReader");
+
+    const timedOut = vi.fn();
+    const download = downloadRemoteMedia(url, 4, "test media").catch(timedOut);
+    await vi.advanceTimersByTimeAsync(60_000);
+    try {
+      expect(timedOut).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ message: "test media download timed out" }),
+      );
+      expect(guard.mock.calls[0]?.[0].signal?.aborted).toBe(true);
+    } finally {
+      // An older host may return a response after the caller has moved on.
+      pending.resolve({ response, finalUrl: url, release });
+    }
+
+    await download;
+    await released.promise;
+    expect(read).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledOnce();
     expect(logger.warn).toHaveBeenCalledExactlyOnceWith("test media download timed out");
   });
 });

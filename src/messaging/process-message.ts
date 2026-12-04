@@ -12,6 +12,7 @@ import { downloadRemoteImageToTemp } from "../cdn/upload.js";
 import { resolveWeixinBlockStreamingEnabled } from "../config/block-streaming.js";
 import { resolveReplyProgressMessagesEnabled } from "../config/reply-progress.js";
 import { downloadMediaFromItem } from "../media/media-download.js";
+import { MediaDownloadError } from "../media/remote-download.js";
 import { logger } from "../util/logger.js";
 import { redactError, redactToken } from "../util/redact.js";
 
@@ -359,7 +360,11 @@ export async function processOneMessage(full: WeixinMessage, deps: ProcessMessag
       deps.errLog(`weixin reply ${info.kind}: ${redactError(err)}`);
       const errMsg = err instanceof Error ? err.message : String(err);
       let notice: string;
-      if (errMsg.includes("remote media download failed") || errMsg.includes("fetch")) {
+      if (
+        err instanceof MediaDownloadError ||
+        errMsg.includes("remote media download failed") ||
+        errMsg.includes("fetch")
+      ) {
         notice = `⚠️ 媒体文件下载失败，请检查链接是否可访问。`;
       } else if (errMsg.includes("getUploadUrl") || errMsg.includes("CDN upload") || errMsg.includes("upload_param")) {
         notice = `⚠️ 媒体文件上传失败，请稍后重试。`;

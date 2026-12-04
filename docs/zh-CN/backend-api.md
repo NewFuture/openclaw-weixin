@@ -67,9 +67,10 @@ Content-Type: application/json
 }
 ```
 
-`local_token_list` 最多包含账号索引中最近注册的 10 个本地 `bot_token`；没有本地凭据
-时为空。后端用它识别已绑定到当前 OpenClaw 的 bot，并可能返回
-`binded_redirect`。列表中的 token 均属敏感信息，不要在日志或示例中使用真实值。
+`local_token_list` 最多包含最近注册且已有配对发送者或已保存所有者的 10 个账号的本地
+`bot_token`。后端用它识别已绑定到当前 OpenClaw 的 bot，并可能返回 `binded_redirect`。
+没有发送者授权的账号不会加入列表，以便重新完成登录确认。列表中的 token 均属敏感信息，
+不要在日志或示例中使用真实值。
 
 响应包含不透明的 `qrcode` 标识，以及用于生成二维码的 URL
 `qrcode_img_content`。随后轮询

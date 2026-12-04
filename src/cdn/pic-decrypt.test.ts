@@ -107,6 +107,29 @@ describe("CDN downloads", () => {
     expect(cancel).toHaveBeenCalledOnce();
   });
 
+  it("enforces the plaintext limit after allowing for encryption padding", async () => {
+    const maxBytes = 100 * 1024 * 1024;
+    const overLimit = Buffer.alloc(maxBytes + 1);
+    const exactLimit = overLimit.subarray(0, maxBytes);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(new Response(new Uint8Array(16)))),
+    );
+    mocks.decryptAesEcb.mockReturnValueOnce(exactLimit).mockReturnValueOnce(overLimit);
+    const download = () =>
+      downloadAndDecryptBuffer(
+        "unused-query",
+        Buffer.alloc(16).toString("base64"),
+        "https://cdn.example.test",
+        "inbound file",
+        "https://cdn.example.test/download",
+      );
+
+    const downloadedSize = async () => (await download()).byteLength;
+    await expect(downloadedSize()).resolves.toBe(maxBytes);
+    await expect(downloadedSize()).rejects.toThrow("plaintext exceeds size limit");
+  });
+
   it("reports a non-success CDN response when body cleanup fails", async () => {
     const bodyError = "synthetic-private-body-error";
     const body = new ReadableStream({

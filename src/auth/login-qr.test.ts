@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   apiGetFetch: vi.fn(),
   apiPostFetch: vi.fn(),
+  listIndexedWeixinAccountIds: vi.fn((): string[] => []),
+  loadWeixinAccount: vi.fn(),
+  readFrameworkAllowFromList: vi.fn((): string[] => []),
   logger: {
     info: vi.fn(),
     debug: vi.fn(),
@@ -20,9 +23,10 @@ vi.mock("../api/api.js", () => ({
 }));
 vi.mock("../util/logger.js", () => ({ logger: mocks.logger }));
 vi.mock("./accounts.js", () => ({
-  listIndexedWeixinAccountIds: vi.fn(() => []),
-  loadWeixinAccount: vi.fn(),
+  listIndexedWeixinAccountIds: mocks.listIndexedWeixinAccountIds,
+  loadWeixinAccount: mocks.loadWeixinAccount,
 }));
+vi.mock("./pairing.js", () => ({ readFrameworkAllowFromList: mocks.readFrameworkAllowFromList }));
 
 import { startWeixinLoginWithQr, waitForWeixinLogin } from "./login-qr.js";
 
@@ -72,16 +76,8 @@ describe("QR login lifecycle", () => {
       apiBaseUrl: "https://ignored.example.test",
     });
 
-    expect(start).toEqual({
-      qrcodeUrl,
-      message: "用手机微信扫描以下二维码，以继续连接：",
-      sessionKey,
-    });
-    expect(result).toMatchObject({
-      connected: true,
-      botToken,
-      accountId,
-    });
+    expect(start).toEqual({ qrcodeUrl, message: "用手机微信扫描以下二维码，以继续连接：", sessionKey });
+    expect(result).toMatchObject({ connected: true, botToken, accountId });
     expect(mocks.apiPostFetch).toHaveBeenCalledWith({
       baseUrl: "https://ilinkai.weixin.qq.com",
       endpoint: "ilink/bot/get_bot_qrcode?bot_type=3",
@@ -99,6 +95,76 @@ describe("QR login lifecycle", () => {
       expect(logs).not.toContain(sensitive);
     }
     expect(logs).not.toContain(qrcode.slice(0, 6));
+  });
+
+  it("requests fresh confirmation for a token-only account instead of advertising it for a redirect", async () => {
+    const tokenOnly = "synthetic-token-only";
+    const owned = "synthetic-with-owner";
+    const paired = "synthetic-paired";
+    mocks.listIndexedWeixinAccountIds.mockReturnValueOnce(["account-token-only", "account-owned", "account-paired"]);
+    mocks.loadWeixinAccount
+      .mockReturnValueOnce({ token: paired })
+      .mockReturnValueOnce({ token: owned, userId: "user-existing" })
+      .mockReturnValueOnce({ token: tokenOnly });
+    mocks.readFrameworkAllowFromList.mockImplementationOnce(() => ["user-paired"]);
+    mocks.apiPostFetch.mockResolvedValueOnce(
+      JSON.stringify({
+        qrcode: "synthetic-recovery-qr",
+        qrcode_img_content: "https://login.example.test/recovery",
+      }),
+    );
+    mocks.apiGetFetch.mockImplementationOnce(async () => {
+      const { local_token_list: tokens } = JSON.parse(mocks.apiPostFetch.mock.lastCall?.[0].body);
+      return JSON.stringify(
+        tokens.includes(tokenOnly)
+          ? { status: "binded_redirect" }
+          : {
+              status: "confirmed",
+              bot_token: "synthetic-new-token",
+              ilink_bot_id: "account-token-only",
+              ilink_user_id: "user-verified",
+            },
+      );
+    });
+
+    const start = await startWeixinLoginWithQr({
+      accountId: "account-token-only",
+      apiBaseUrl: "https://ignored.example.test",
+    });
+    const result = await waitForWeixinLogin({
+      sessionKey: start.sessionKey,
+      apiBaseUrl: "https://ignored.example.test",
+    });
+
+    expect(mocks.apiPostFetch).toHaveBeenCalledWith(
+      expect.objectContaining({ body: JSON.stringify({ local_token_list: [paired, owned] }) }),
+    );
+    expect(result).toMatchObject({
+      connected: true,
+      accountId: "account-token-only",
+      userId: "user-verified",
+    });
+  });
+
+  it("does not grant sender access on an already-connected redirect", async () => {
+    mocks.apiPostFetch.mockResolvedValueOnce(
+      JSON.stringify({ qrcode: "synthetic-bound-qr", qrcode_img_content: "https://login.example.test/bound" }),
+    );
+    mocks.apiGetFetch.mockResolvedValueOnce(
+      JSON.stringify({ status: "binded_redirect", ilink_user_id: "user-not-confirmed" }),
+    );
+
+    const start = await startWeixinLoginWithQr({
+      accountId: "account-bound",
+      apiBaseUrl: "https://ignored.example.test",
+    });
+    const result = await waitForWeixinLogin({
+      sessionKey: start.sessionKey,
+      apiBaseUrl: "https://ignored.example.test",
+    });
+
+    expect(result).toMatchObject({ connected: false, alreadyConnected: true });
+    expect(result).not.toHaveProperty("userId");
   });
 
   it("sanitizes startup failures in logs and the returned message", async () => {

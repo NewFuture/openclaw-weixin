@@ -4,6 +4,7 @@ import { apiGetFetch, apiPostFetch } from "../api/api.js";
 import { logger } from "../util/logger.js";
 import { redactError, redactToken, redactUrl } from "../util/redact.js";
 import { listIndexedWeixinAccountIds, loadWeixinAccount } from "./accounts.js";
+import { readFrameworkAllowFromList } from "./pairing.js";
 
 type ActiveLogin = {
   sessionKey: string;
@@ -83,9 +84,11 @@ function getLocalBotTokenList(): string[] {
   const tokens: string[] = [];
   // 从最新注册的账号开始取（列表末尾为最新）
   for (let i = accountIds.length - 1; i >= 0 && tokens.length < 10; i--) {
-    const data = loadWeixinAccount(accountIds[i]);
+    const accountId = accountIds[i];
+    const data = loadWeixinAccount(accountId);
     const token = data?.token?.trim();
-    if (token) {
+    // Accounts without an authorized sender need a new confirmation, not an already-connected redirect.
+    if (token && (data?.userId?.trim() || readFrameworkAllowFromList(accountId).length > 0)) {
       tokens.push(token);
     }
   }

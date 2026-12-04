@@ -104,10 +104,11 @@ openclaw channels status --probe
   intend to use.
 
 A connected account still needs an authorized sender. If it has neither a
-pairing record nor a saved owner, scan the login QR code again to save the owner
-before sending direct messages. Inbound and outbound remote media downloads
-follow OpenClaw's network protections, with a 60-second deadline and a 100 MiB
-media cap (plus padding for encrypted transfers).
+pairing record nor a saved owner, scan the QR code again and complete login
+confirmation to save the owner. An "already connected" response does not grant
+access. Inbound and outbound remote media downloads follow OpenClaw's network
+protections, with a 60-second deadline and a 100 MiB media cap (plus padding
+for encrypted transfers).
 
 | Result | Next action |
 | --- | --- |
