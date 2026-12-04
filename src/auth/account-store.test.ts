@@ -766,6 +766,103 @@ describe("persistWeixinLoginAccounts", () => {
     expect(loadWeixinAccount("old@im.bot")).toBeNull();
   });
 
+  it.each(["planned", "unplanned"] as const)(
+    "preserves saved owner and %s cleanup targets when QR retry returns a blank userId",
+    (mode) => {
+      saveWeixinAccount("old-im-bot", { token: "old", userId: "test-owner" });
+      registerWeixinAccountId("old-im-bot");
+      saveWeixinAccount("new-im-bot", {
+        token: "initial",
+        userId: "test-owner",
+        pendingStaleAccountCleanup: {
+          aliasId: null,
+          staleAccounts: mode === "planned" ? [{ id: "old-im-bot", primaryId: "old-im-bot" }] : undefined,
+        },
+      });
+
+      persistWeixinLoginAccounts({ botAccountId: "new@im.bot", token: "refreshed", userId: "   " });
+
+      expect(listIndexedWeixinAccountIds()).toEqual(["new-im-bot"]);
+      expect(loadWeixinAccount("old-im-bot")).toBeNull();
+      expect(loadWeixinAccount("new-im-bot")).toMatchObject({ token: "refreshed", userId: "test-owner" });
+      expect(loadWeixinAccount("new-im-bot")).not.toHaveProperty("pendingStaleAccountCleanup");
+    },
+  );
+
+  it("persists a freshly confirmed token before replanning an existing cleanup fails", () => {
+    saveWeixinAccount("old-im-bot", { token: "old", userId: "test-owner" });
+    registerWeixinAccountId("old-im-bot");
+    saveWeixinAccount("new-im-bot", {
+      token: "stale-confirmed-token",
+      userId: "test-owner",
+      pendingStaleAccountCleanup: { aliasId: null, staleAccounts: [{ id: "old-im-bot", primaryId: "old-im-bot" }] },
+    });
+    const aliases = path.join(tmpDir, "openclaw-weixin", "account-aliases.json");
+    fs.writeFileSync(aliases, "{}");
+    const read = fs.readFileSync.bind(fs);
+    const readSpy = vi.spyOn(fs, "readFileSync").mockImplementation((file, options) => {
+      if (file === aliases) throw Object.assign(new Error(aliases), { code: "EACCES" });
+      return read(file, options);
+    });
+
+    try {
+      expect(() =>
+        persistWeixinLoginAccounts({
+          botAccountId: "new@im.bot",
+          token: "fresh-confirmed-token",
+          userId: "test-owner",
+        }),
+      ).toThrow("account alias map");
+    } finally {
+      readSpy.mockRestore();
+    }
+
+    expect(loadWeixinAccount("new-im-bot")).toMatchObject({
+      token: "fresh-confirmed-token",
+      userId: "test-owner",
+      pendingStaleAccountCleanup: { aliasId: null, staleAccounts: [{ id: "old-im-bot", primaryId: "old-im-bot" }] },
+    });
+
+    expect(migrateBoundAccountToAlias({ requestedAccountId: "default" })?.primaryId).toBe("new-im-bot");
+    expect(loadWeixinAccount("new-im-bot")?.token).toBe("fresh-confirmed-token");
+    expect(loadWeixinAccount("old-im-bot")).toBeNull();
+    expect(listIndexedWeixinAccountIds()).toEqual(["new-im-bot"]);
+  });
+
+  it("cleans retained files of a bound legacy alias when removing its stale primary and preserves conflicting owners", () => {
+    saveWeixinAccount("legacy-alias", { token: "tok-old", userId: "test-owner" });
+    registerWeixinAccountId("legacy-alias");
+    persistWeixinLoginAccounts({
+      botAccountId: "old@im.bot",
+      token: "tok-old",
+      userId: "test-owner",
+      requestedAccountId: "legacy-alias",
+    });
+    expect(loadWeixinAccount("legacy-alias")?.token).toBe("tok-old");
+
+    const cleared: string[] = [];
+    persistWeixinLoginAccounts({
+      botAccountId: "new@im.bot",
+      token: "tok-new",
+      userId: "test-owner",
+      onClearContextTokens: (id) => cleared.push(id),
+    });
+
+    expect(cleared).toContain("legacy-alias");
+    expect(cleared).toContain("old-im-bot");
+    expect(loadWeixinAccount("legacy-alias")).toBeNull();
+    expect(loadWeixinAccount("old-im-bot")).toBeNull();
+    expect(resolvePrimaryAccountId("legacy-alias")).toBe("legacy-alias");
+
+    // Counterexample: a bound alias whose retained credential belongs to a different owner must not be deleted.
+    saveWeixinAccount("other-alias", { token: "tok-other", userId: "other-owner" });
+    bindWeixinAccountAlias("other-alias", "new-im-bot");
+    expect(() =>
+      persistWeixinLoginAccounts({ botAccountId: "third@im.bot", token: "tok-third", userId: "test-owner" }),
+    ).toThrow("owner");
+    expect(loadWeixinAccount("other-alias")?.token).toBe("tok-other");
+  });
+
   it("resolves credentials and config through the alias without renaming the primary", () => {
     persistWeixinLoginAccounts({
       botAccountId: "bot@im.bot",

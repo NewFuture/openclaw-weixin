@@ -127,16 +127,24 @@ automatic selection. Gateway startup skips malformed entries so it can retain
 valid tokens. Snapshots are replaced atomically. If a write fails, a hot reload
 keeps the updated token in memory instead of restoring its older value from disk.
 A process that cannot remove a stale account's token file will not read that
-snapshot or treat it as a non-match. Both automatic and explicit outbound sends
-require a readable alias map if one exists. Automatic selection also checks
-cleanup plans for accounts not yet indexed, and stops if an enabled candidate
-is awaiting removal. The shared legacy bot token is only used for a single
-registered primary. Media sends require a recipient token before downloading
-or uploading. A confirmed login records its alias and
-stale-account targets in the primary credential file before publishing the index.
-A subsequent login can recover the primary even if it is not indexed yet, and
-replay partial cleanup without guessing between pending accounts. The recovery
-record is cleared only after publishing the primary and removing the stale state.
+snapshot or treat it as a non-match. Both automatic and explicit outbound sends require a readable alias map if one
+exists. Automatic selection also checks cleanup plans for accounts not yet
+indexed, and stops if a plan is unresolved or an enabled candidate is awaiting
+removal. Explicit outbound sends require a registered primary (directly or via
+alias) and reject primaries targeted by a pending cleanup plan while allowing
+unrelated accounts. The shared legacy bot token is only used for a single
+registered primary. Media sends require a recipient token before downloading or
+uploading, and re-read and validate it immediately before sending the media
+message after download and CDN upload complete. A confirmed login records its
+alias and stale-account targets in the primary credential file
+(`pendingStaleAccountCleanup`) before reading shared state to replan or
+publishing the index, preserving a saved owner and unfinished targets when a
+retry omits `ilink_user_id`. Stale cleanup safely removes retained files of
+bound aliases before unbinding them. A subsequent login can recover the primary
+even if it is not indexed yet, and replay partial cleanup without guessing
+between pending accounts. The optional recovery record is cleared only after
+publishing the primary and removing the stale state; older credential writers
+discard unknown fields on downgrade, which loses unfinished recovery work.
 
 ## Persistent state
 

@@ -233,6 +233,7 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
           text,
           opts: { baseUrl: account.baseUrl, token: account.token, contextToken },
           cdnBaseUrl: account.cdnBaseUrl,
+          resolveContextToken: () => getContextToken(storageAccountId, ctx.to),
         });
         return { channel: "openclaw-weixin", messageId: result.messageId };
       }

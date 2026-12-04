@@ -429,8 +429,30 @@ describe("weixinPlugin outbound account resolution", () => {
     expect(mocks.sendMedia).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         opts: expect.objectContaining({ contextToken: "context-token-refreshed" }),
+        resolveContextToken: expect.any(Function),
       }),
     );
+    mocks.getContextToken.mockReturnValue("context-token-post-upload");
+    const call = mocks.sendMedia.mock.calls[0]?.[0] as { resolveContextToken?: () => string | undefined };
+    expect(call.resolveContextToken?.()).toBe("context-token-post-upload");
+  });
+
+  it("passes a live contextToken resolver to sendWeixinMediaFile for local media uploads", async () => {
+    mocks.getContextToken.mockReturnValue("context-token-old");
+
+    await expect(
+      requireSendMedia()({
+        cfg,
+        to: recipient,
+        text: "caption",
+        mediaUrl: "C:\\synthetic\\reply.png",
+        accountId: "account-a",
+      }),
+    ).resolves.toEqual({ channel: "openclaw-weixin", messageId: "media-message-test" });
+
+    mocks.getContextToken.mockReturnValue("context-token-after-upload");
+    const call = mocks.sendMedia.mock.calls[0]?.[0] as { resolveContextToken?: () => string | undefined };
+    expect(call.resolveContextToken?.()).toBe("context-token-after-upload");
   });
 
   it("rejects before upload if the context token disappears during a remote media download", async () => {

@@ -167,6 +167,159 @@ describe("context-token-store", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each(["unindexed", "indexed"] as const)(
+    "rejects automatic cold sends when an %s account has an unresolved cleanup plan",
+    async (placement) => {
+      const { sendText, fetch } = await prepareColdOutbound(
+        placement === "unindexed" ? ["account-a"] : ["account-a", "account-b"],
+      );
+      const { saveWeixinAccount } = await import("../auth/accounts.js");
+      const to = "user-test@im.wechat";
+      saveWeixinAccount("account-a", { userId: "test-owner" });
+      writeAccountFile("account-a", { [to]: "stale-token" });
+      writeAccountFile("account-b", {});
+      saveWeixinAccount(placement === "unindexed" ? "new-im-bot" : "account-b", {
+        token: "fresh-token",
+        userId: "test-owner",
+        pendingStaleAccountCleanup: { aliasId: null, staleAccounts: undefined },
+      });
+
+      await expect(sendText({ cfg: {}, to, text: "hello" })).rejects.toThrow("pending stale-account cleanup");
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("blocks explicit cold sends to accounts targeted by pending cleanup while allowing unrelated accounts", async () => {
+    const { fetch } = await prepareColdOutbound(["account-a", "account-b"]);
+    const { persistWeixinLoginAccounts, saveWeixinAccount } = await import("../auth/accounts.js");
+    const to = "user-test@im.wechat";
+    saveWeixinAccount("account-a", { userId: "test-owner" });
+    saveWeixinAccount("account-b", { userId: "other-owner" });
+    writeAccountFile("account-a", { [to]: "stale-token" });
+    const store = await loadStore();
+    vi.spyOn(fs, "unlinkSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("synthetic unlink failure"), { code: "EACCES" });
+    });
+    expect(() =>
+      persistWeixinLoginAccounts({
+        botAccountId: "new@im.bot",
+        token: "fresh-token",
+        userId: "test-owner",
+        onClearContextTokens: store.clearContextTokensForAccount,
+      }),
+    ).toThrow("could not clear stored context tokens");
+
+    vi.resetModules();
+    const { weixinPlugin } = await import("../channel.js");
+    const freshSendText = weixinPlugin.outbound?.sendText;
+    const freshSendMedia = weixinPlugin.outbound?.sendMedia;
+    if (!freshSendText || !freshSendMedia) throw new Error("Weixin outbound adapters are missing");
+
+    await expect(freshSendText({ cfg: {}, to, text: "hello", accountId: "account-a" })).rejects.toThrow(
+      "stale-account cleanup",
+    );
+    await expect(freshSendMedia({ cfg: {}, to, text: "hello", accountId: "account-a" })).rejects.toThrow(
+      "stale-account cleanup",
+    );
+    expect(fetch).not.toHaveBeenCalled();
+
+    await expect(freshSendText({ cfg: {}, to, text: "hello", accountId: "account-b" })).resolves.toMatchObject({
+      channel: "openclaw-weixin",
+    });
+    expect(fetch.mock.calls[0]?.[1]?.headers).toMatchObject({ Authorization: "Bearer bot-token-account-b" });
+
+    // Unresolved pending cleanup plan also blocks explicit sends for same-owner stale primaries while allowing unrelated owners.
+    fetch.mockClear();
+    const { saveWeixinAccount: saveFresh } = await import("../auth/accounts.js");
+    saveFresh("new-im-bot", {
+      token: "fresh-token",
+      userId: "test-owner",
+      pendingStaleAccountCleanup: { aliasId: null, staleAccounts: undefined },
+    });
+    await expect(freshSendText({ cfg: {}, to, text: "hello", accountId: "account-a" })).rejects.toThrow(
+      "stale-account cleanup",
+    );
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(freshSendText({ cfg: {}, to, text: "hello", accountId: "account-b" })).resolves.toMatchObject({
+      channel: "openclaw-weixin",
+    });
+  });
+
+  it("rejects explicit cold sends through a former alias after its primary is cleaned up", async () => {
+    const { sendText, sendMedia, fetch } = await prepareColdOutbound(["legacy-alias"]);
+    const { persistWeixinLoginAccounts, saveWeixinAccount } = await import("../auth/accounts.js");
+    const to = "user-test@im.wechat";
+    saveWeixinAccount("legacy-alias", { token: "tok-old", userId: "test-owner" });
+    writeAccountFile("legacy-alias", { [to]: "context-legacy" });
+    persistWeixinLoginAccounts({
+      botAccountId: "old@im.bot",
+      token: "tok-old",
+      userId: "test-owner",
+      requestedAccountId: "legacy-alias",
+    });
+    const store = await loadStore();
+    persistWeixinLoginAccounts({
+      botAccountId: "new@im.bot",
+      token: "tok-new",
+      userId: "test-owner",
+      onClearContextTokens: store.clearContextTokensForAccount,
+    });
+
+    await expect(sendText({ cfg: {}, to, text: "hello", accountId: "legacy-alias" })).rejects.toThrow(
+      "weixin not configured",
+    );
+    await expect(sendMedia({ cfg: {}, to, text: "hello", accountId: "legacy-alias" })).rejects.toThrow(
+      "weixin not configured",
+    );
+    expect(fetch).not.toHaveBeenCalled();
+
+    // Even if leftover files survive from an older version, an unregistered former alias is rejected.
+    saveWeixinAccount("orphaned-alias", { token: "tok-orphan", userId: "test-owner" });
+    writeAccountFile("orphaned-alias", { [to]: "context-orphan" });
+    await expect(sendText({ cfg: {}, to, text: "hello", accountId: "orphaned-alias" })).rejects.toThrow(
+      "weixin not configured",
+    );
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("re-reads a refreshed context token after a local cold media upload completes", async () => {
+    const { sendMedia, fetch } = await prepareColdOutbound(["account-b"]);
+    const to = "user-test@im.wechat";
+    const mediaUrl = path.join(stateDir, "example.txt");
+    fs.writeFileSync(mediaUrl, "synthetic attachment");
+    fetch
+      .mockResolvedValueOnce(Response.json({ upload_full_url: "https://cdn.example.test/upload" }))
+      .mockImplementationOnce(async () => {
+        writeAccountFile("account-b", { [to]: "context-b-refreshed" });
+        return new Response(null, { headers: { "x-encrypted-param": "synthetic-download" } });
+      });
+
+    await expect(sendMedia({ cfg: {}, to, text: "", mediaUrl, accountId: "account-b" })).resolves.toMatchObject({
+      channel: "openclaw-weixin",
+    });
+
+    const [, options] = fetch.mock.calls.at(-1) ?? [];
+    expect(JSON.parse(String(options?.body))).toMatchObject({
+      msg: { to_user_id: to, context_token: "context-b-refreshed" },
+    });
+
+    fetch.mockClear();
+    fetch
+      .mockResolvedValueOnce(Response.json({ upload_full_url: "https://cdn.example.test/upload" }))
+      .mockImplementationOnce(async () => {
+        fs.unlinkSync(accountFilePath("account-b"));
+        return new Response(null, { headers: { "x-encrypted-param": "synthetic-download" } });
+      });
+
+    await expect(sendMedia({ cfg: {}, to, text: "", mediaUrl, accountId: "account-b" })).rejects.toThrow(
+      "contextToken missing",
+    );
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "https://api.example.test/ilink/bot/getuploadurl",
+      "https://cdn.example.test/upload",
+    ]);
+  });
+
   it.each([true, false])("limits shared legacy credentials to a single registered account (%s)", async (single) => {
     const { sendText, sendMedia, fetch } = await prepareColdOutbound(
       single ? ["account-b"] : ["account-a", "account-b"],
