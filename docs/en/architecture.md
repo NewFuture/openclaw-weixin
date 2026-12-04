@@ -120,6 +120,7 @@ An absent token file is a non-match; an unreadable or malformed file prevents
 automatic selection. Gateway startup skips malformed entries so it can retain
 valid tokens. Snapshots are replaced atomically. If a write fails, a hot reload
 keeps the updated token in memory instead of restoring its older value from disk.
+Stale-account cleanup reports failure if the token file cannot be removed.
 
 ## Persistent state
 
