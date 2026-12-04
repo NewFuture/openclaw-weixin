@@ -52,16 +52,24 @@ function isMissingStateFile(error: unknown): boolean {
 /** Returns all accountIds registered via QR login. Writes must not depend on an unreadable index. */
 export function listIndexedWeixinAccountIds(strict = false): string[] {
   const filePath = resolveAccountIndexPath();
+  let entries: unknown[];
   try {
     const raw = fs.readFileSync(filePath, "utf-8");
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) throw new TypeError("expected an account index array");
-    return parsed.filter((id): id is string => typeof id === "string" && id.trim() !== "");
+    entries = parsed;
   } catch (error) {
     if (!strict || isMissingStateFile(error)) return [];
     logger.warn(`account index read failed: ${redactError(error)}`);
     throw new Error("weixin: could not read the saved account index");
   }
+  if (!strict) return entries.filter((id): id is string => typeof id === "string" && id.trim() !== "");
+  const ids = entries.filter(isStoredAccountId);
+  if (ids.length !== entries.length) {
+    logger.warn("account index read failed: invalid account id");
+    throw new Error("weixin: the saved account index contains an invalid account id");
+  }
+  return ids;
 }
 
 /**
@@ -218,7 +226,7 @@ function assertAliasCredentialCompatible(aliasId: string, primaryToken: string):
 
 /** Add accountId to the persistent index (no-op if already present). */
 export function registerWeixinAccountId(accountId: string): void {
-  const existing = listIndexedWeixinAccountIds();
+  const existing = listIndexedWeixinAccountIds(true);
   if (existing.includes(accountId)) return;
   writeAccountIndex([...existing, accountId]);
 }
@@ -265,17 +273,20 @@ function findStaleAccountsForUserId(keepAccountIds: string | readonly string[], 
   if (keep.size === 0) return [];
   const targets: StaleAccountTarget[] = [];
   for (const id of listIndexedWeixinAccountIds(true)) {
-    if (!isStoredAccountId(id)) throw new Error("weixin: the saved account index contains an invalid account id");
     const primaryId = primaryAccountIdFromAliases(id, aliases);
     if (keep.has(primaryId)) continue;
     const rawId = deriveRawAccountId(primaryId);
     const data =
-      readAccountFile(resolveAccountPath(primaryId), true) ??
-      (rawId ? readAccountFile(resolveAccountPath(rawId), true) : null) ??
-      readAccountFile(resolveAccountPath(id), true);
+      readAccountFile(resolveAccountPath(primaryId), "skip-malformed") ??
+      (rawId ? readAccountFile(resolveAccountPath(rawId), "skip-malformed") : null) ??
+      readAccountFile(resolveAccountPath(id), "skip-malformed");
     if (data?.userId?.trim() === userId) {
       targets.push({ id, primaryId });
-      if (rawId && rawId !== id && readAccountFile(resolveAccountPath(rawId), true)?.userId?.trim() === userId) {
+      if (
+        rawId &&
+        rawId !== id &&
+        readAccountFile(resolveAccountPath(rawId), "skip-malformed")?.userId?.trim() === userId
+      ) {
         targets.push({ id: rawId, primaryId });
       }
     }
@@ -438,6 +449,26 @@ function completePendingLogin(
   return { primaryId, aliasId, canonicalId: primaryId };
 }
 
+function listPendingLogins(exclude?: ReadonlySet<string>): { id: string; pending: PendingLogin }[] {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(resolveAccountsDir(), { withFileTypes: true });
+  } catch (error) {
+    if (isMissingStateFile(error)) return [];
+    logger.warn(`login recovery scan failed: ${redactError(error)}`);
+    throw new Error("weixin: could not check for a pending login");
+  }
+  return entries.flatMap((entry) => {
+    const id = entry.name.slice(0, -5);
+    if (!entry.isFile() || !entry.name.endsWith(".json") || !id || normalizeAccountId(id) !== id || exclude?.has(id))
+      return [];
+    const pending = readAccountFile(resolveAccountPath(id), "skip-malformed")?.pendingStaleAccountCleanup;
+    if (pending === undefined) return [];
+    validatePendingLogin(id, pending);
+    return [{ id, pending }];
+  });
+}
+
 function findPendingLogin(requestedId: string | null, resolvedPrimaryId: string | null): string | undefined {
   if (
     resolvedPrimaryId &&
@@ -445,26 +476,13 @@ function findPendingLogin(requestedId: string | null, resolvedPrimaryId: string 
   ) {
     return resolvedPrimaryId;
   }
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(resolveAccountsDir(), { withFileTypes: true });
-  } catch (error) {
-    if (isMissingStateFile(error)) return undefined;
-    logger.warn(`login recovery scan failed: ${redactError(error)}`);
-    throw new Error("weixin: could not check for a pending login");
-  }
-  const candidates = entries.flatMap((entry) => {
-    const id = entry.name.slice(0, -5);
-    if (!entry.isFile() || !entry.name.endsWith(".json") || !id || normalizeAccountId(id) !== id) return [];
-    const pending = readAccountFile(resolveAccountPath(id), true)?.pendingStaleAccountCleanup;
-    if (pending === undefined) return [];
-    validatePendingLogin(id, pending);
-    return requestedId === null || id === resolvedPrimaryId || pending.aliasId === requestedId ? [id] : [];
-  });
+  const candidates = listPendingLogins().filter(
+    ({ id, pending }) => requestedId === null || id === resolvedPrimaryId || pending.aliasId === requestedId,
+  );
   if (candidates.length > 1) {
     throw new Error("weixin: multiple accounts have pending cleanup; specify the account or re-login with a fresh QR");
   }
-  return candidates[0];
+  return candidates[0]?.id;
 }
 
 /**
@@ -486,7 +504,7 @@ export function persistWeixinLoginAccounts(params: {
     throw new Error("weixin: bot accountId is required after login");
   }
   const aliasId = resolveLoginAccountAlias(params.requestedAccountId, primaryId);
-  const existing = readAccountFile(resolveAccountPath(primaryId), "confirmed");
+  const existing = readAccountFile(resolveAccountPath(primaryId), "skip-malformed");
   const savedOwner = existing?.userId?.trim() ?? "";
   const confirmedOwner = params.userId?.trim();
   const previous = existing?.pendingStaleAccountCleanup;
@@ -589,6 +607,9 @@ export function migrateBoundAccountToAlias(params: {
     return null;
   }
 
+  if (source.data.pendingStaleAccountCleanup !== undefined) {
+    throw new Error("weixin: complete pending login cleanup with the original account before changing its alias");
+  }
   writeJsonFileAtomic(resolveAccountPath(source.primary), {
     ...source.data,
     pendingStaleAccountCleanup: { aliasId, staleAccounts: source.data.userId?.trim() ? undefined : [] },
@@ -634,23 +655,34 @@ function loadLegacyToken(): string | undefined {
   }
 }
 
-function readAccountFile(filePath: string, strict: boolean | "confirmed" = false): WeixinAccountData | null {
+function readAccountFile(filePath: string, strict: boolean | "skip-malformed" = false): WeixinAccountData | null {
+  let raw: string;
   try {
-    const data: unknown = JSON.parse(fs.readFileSync(filePath, "utf-8"));
-    if (!data || typeof data !== "object" || Array.isArray(data)) {
-      throw new TypeError("expected saved account data");
-    }
-    return data as WeixinAccountData;
+    raw = fs.readFileSync(filePath, "utf-8");
   } catch (error) {
     if (!strict || isMissingStateFile(error)) return null;
     logger.warn(`saved account read failed: ${redactError(error)}`);
-    if (strict === "confirmed" && (error instanceof SyntaxError || error instanceof TypeError)) return null;
+    throw new Error("weixin: could not read saved account data");
+  }
+  try {
+    const data: unknown = JSON.parse(raw);
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      throw new TypeError("expected saved account data");
+    }
+    const record = data as Record<string, unknown>;
+    if (["token", "savedAt", "baseUrl", "userId"].some((key) => key in record && typeof record[key] !== "string")) {
+      throw new TypeError("expected text fields in saved account data");
+    }
+    return record as WeixinAccountData;
+  } catch (error) {
+    if (!strict) return null;
+    logger.warn(`saved account read failed: ${redactError(error)}`);
+    if (strict === "skip-malformed") return null;
     throw new Error("weixin: could not read saved account data");
   }
 }
 
-/** Load account data by ID, with compatibility fallbacks. */
-export function loadWeixinAccount(accountId: string, strict = false): WeixinAccountData | null {
+function loadScopedWeixinAccount(accountId: string, strict: boolean): WeixinAccountData | null {
   // Primary: try given accountId (normalized IDs written after this change).
   const primary = readAccountFile(resolveAccountPath(accountId), strict);
   if (primary) return primary;
@@ -663,11 +695,17 @@ export function loadWeixinAccount(accountId: string, strict = false): WeixinAcco
     if (compat) return compat;
   }
 
-  // Legacy fallback: read token from old single-account credentials file.
-  const token = loadLegacyToken();
-  if (token) return { token };
-
   return null;
+}
+
+function loadSharedLegacyAccount(): WeixinAccountData | null {
+  const token = loadLegacyToken();
+  return token ? { token } : null;
+}
+
+/** Load account data by ID, with compatibility fallbacks. */
+export function loadWeixinAccount(accountId: string, strict = false): WeixinAccountData | null {
+  return loadScopedWeixinAccount(accountId, strict) ?? loadSharedLegacyAccount();
 }
 
 /**
@@ -680,9 +718,6 @@ export function saveWeixinAccount(
   accountId: string,
   update: { token?: string; baseUrl?: string; userId?: string; pendingStaleAccountCleanup?: PendingLogin },
 ): void {
-  const dir = resolveAccountsDir();
-  fs.mkdirSync(dir, { recursive: true });
-
   const existing = loadWeixinAccount(accountId) ?? {};
 
   const token = update.token?.trim() || existing.token;
@@ -697,17 +732,7 @@ export function saveWeixinAccount(
     ...(pendingStaleAccountCleanup ? { pendingStaleAccountCleanup } : {}),
   };
 
-  const filePath = resolveAccountPath(accountId);
-  if (pendingStaleAccountCleanup) {
-    writeJsonFileAtomic(filePath, data);
-  } else {
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf-8");
-  }
-  try {
-    fs.chmodSync(filePath, 0o600);
-  } catch {
-    // best-effort
-  }
+  writeJsonFileAtomic(resolveAccountPath(accountId), data);
 }
 
 /**
@@ -873,8 +898,6 @@ function listPrimaryAccountIds(aliases: WeixinAccountAliasMap, strict = false): 
   const seen = new Set<string>();
   const out: string[] = [];
   for (const id of listIndexedWeixinAccountIds(strict)) {
-    if (strict && !isStoredAccountId(id))
-      throw new Error("weixin: the saved account index contains an invalid account id");
     const primary = primaryAccountIdFromAliases(id, aliases);
     if (!primary || seen.has(primary)) continue;
     seen.add(primary);
@@ -886,9 +909,13 @@ function listPrimaryAccountIds(aliases: WeixinAccountAliasMap, strict = false): 
 /** Resolve automatic outbound candidates from the same alias snapshot and respect active recovery plans. */
 export function listWeixinOutboundAccounts(cfg: OpenClawConfig): ResolvedWeixinAccount[] {
   const aliases = loadAccountAliasMap(true);
+  const ids = listPrimaryAccountIds(aliases, true);
   const pendingRemovals = new Set<string>();
-  const accounts = listPrimaryAccountIds(aliases, true).map((primaryId) => {
-    const data = loadWeixinAccount(primaryId, true);
+  for (const { pending } of listPendingLogins(new Set(ids))) {
+    for (const target of pending.staleAccounts ?? []) pendingRemovals.add(target.primaryId);
+  }
+  const accounts = ids.map((primaryId) => {
+    const data = loadScopedWeixinAccount(primaryId, true) ?? (ids.length === 1 ? loadSharedLegacyAccount() : null);
     const pending = data?.pendingStaleAccountCleanup;
     if (pending !== undefined) {
       validatePendingLogin(primaryId, pending);
@@ -903,15 +930,28 @@ export function listWeixinOutboundAccounts(cfg: OpenClawConfig): ResolvedWeixinA
 }
 
 /** Resolve a weixin account by ID (alias or primary), merging config and stored credentials. */
-export function resolveWeixinAccount(cfg: OpenClawConfig, accountId?: string | null): ResolvedWeixinAccount {
+export function resolveWeixinAccount(
+  cfg: OpenClawConfig,
+  accountId?: string | null,
+  options?: { outbound: true },
+): ResolvedWeixinAccount {
   const raw = accountId?.trim();
   if (!raw) {
     throw new Error("weixin: accountId is required (no default account)");
   }
   const requestedId = normalizeAccountId(raw);
-  const aliases = loadAccountAliasMap();
+  const aliases = loadAccountAliasMap(options?.outbound);
   const primaryId = primaryAccountIdFromAliases(requestedId, aliases);
-  const data = loadWeixinAccount(primaryId) ?? loadWeixinAccount(requestedId);
+  let data: WeixinAccountData | null;
+  if (options?.outbound) {
+    data = loadScopedWeixinAccount(primaryId, true);
+    if (!data) {
+      const ids = listPrimaryAccountIds(aliases, true);
+      if (ids.length === 1 && ids[0] === primaryId) data = loadSharedLegacyAccount();
+    }
+  } else {
+    data = loadWeixinAccount(primaryId) ?? loadWeixinAccount(requestedId);
+  }
   return buildWeixinAccount(cfg, requestedId, primaryId, aliases, data);
 }
 

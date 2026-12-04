@@ -10,7 +10,8 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/) format.
 
 - **Proactive delivery:** On a cache miss, a process that has not started the gateway can load persisted,
   account-scoped context tokens without caching disk reads. Automatic selection considers only enabled accounts and
-  stops on ambiguous matches, unreadable account state, or an account awaiting stale cleanup. Gateway writes replace
+  stops on ambiguous matches, unreadable account state, or an account awaiting stale cleanup. Explicit sends also
+  reject unreadable alias maps, and media transfers require the recipient token before I/O. Gateway writes replace
   snapshots atomically, and login can retry incomplete cleanup.
 
 ## [3.3.3] - 2026-12-04

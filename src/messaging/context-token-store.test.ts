@@ -143,12 +143,59 @@ describe("context-token-store", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("stops automatic sending when a confirmed login is still missing from the index", async () => {
+    const { sendText, fetch } = await prepareColdOutbound(["account-a"]);
+    const { persistWeixinLoginAccounts, saveWeixinAccount } = await import("../auth/accounts.js");
+    const to = "user-test@im.wechat";
+    saveWeixinAccount("account-a", { userId: "test-owner" });
+    writeAccountFile("account-a", { [to]: "stale-token" });
+    const index = path.join(stateDir, "openclaw-weixin", "accounts.json");
+    const rename = fs.renameSync.bind(fs);
+    const failPublication = vi.spyOn(fs, "renameSync").mockImplementation((from, target) => {
+      if (target === index) throw new Error("synthetic publication failure");
+      rename(from, target);
+    });
+    try {
+      expect(() =>
+        persistWeixinLoginAccounts({ botAccountId: "new@im.bot", token: "fresh", userId: "test-owner" }),
+      ).toThrow("synthetic publication failure");
+    } finally {
+      failPublication.mockRestore();
+    }
+
+    await expect(sendText({ cfg: {}, to, text: "hello" })).rejects.toThrow("pending stale-account cleanup");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("limits shared legacy credentials to a single registered account (%s)", async (single) => {
+    const { sendText, sendMedia, fetch } = await prepareColdOutbound(
+      single ? ["account-b"] : ["account-a", "account-b"],
+    );
+    const dir = path.join(stateDir, "credentials", "openclaw-weixin");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "credentials.json"), '{"token":"legacy-token"}');
+    fs.unlinkSync(path.join(stateDir, "openclaw-weixin", "accounts", "account-b.json"));
+    const send = sendText({ cfg: {}, to: "user-test@im.wechat", text: "hello" });
+
+    if (single) {
+      await expect(send).resolves.toMatchObject({ channel: "openclaw-weixin" });
+      expect(fetch.mock.calls[0]?.[1]?.headers).toMatchObject({ Authorization: "Bearer legacy-token" });
+    } else {
+      await expect(send).rejects.toThrow("weixin not configured");
+      await expect(
+        sendMedia({ cfg: {}, to: "user-test@im.wechat", text: "hello", accountId: "account-b" }),
+      ).rejects.toThrow("weixin not configured");
+      expect(fetch).not.toHaveBeenCalled();
+    }
+  });
+
   it.each(["invalid JSON", "invalid alias entry", "EACCES"])(
-    "rejects automatic selection with %s in the alias map",
+    "rejects automatic and explicit sends with %s in the alias map",
     async (failure) => {
-      const { sendText, fetch } = await prepareColdOutbound();
+      const { sendText, sendMedia, fetch } = await prepareColdOutbound();
       const { bindWeixinAccountAlias } = await import("../auth/accounts.js");
       bindWeixinAccountAlias("disabled-alias", "account-b");
+      writeAccountFile("disabled-alias", { "user-test@im.wechat": "old-alias-token" });
       const aliases = path.join(stateDir, "openclaw-weixin", "account-aliases.json");
       if (failure === "invalid JSON") {
         fs.writeFileSync(aliases, "{invalid");
@@ -164,10 +211,56 @@ describe("context-token-store", () => {
 
       const cfg = { channels: { "openclaw-weixin": { accounts: { "disabled-alias": { enabled: false } } } } };
       await expect(sendText({ cfg, to: "user-test@im.wechat", text: "hello" })).rejects.toThrow("account alias map");
+      const explicit = { cfg, to: "user-test@im.wechat", text: "hello", accountId: "disabled-alias" };
+      await expect(sendText(explicit)).rejects.toThrow("account alias map");
+      await expect(sendMedia(explicit)).rejects.toThrow("account alias map");
       expect(fetch).not.toHaveBeenCalled();
       expect(mocks.logger.warn.mock.calls.flat().join(" ")).not.toContain(aliases);
     },
   );
+
+  it.each([
+    ["accounts.json", "{invalid", "saved account index"],
+    ["accounts.json", undefined, "saved account index"],
+    ["accounts/account-b.json", "null", "saved account data"],
+    ["accounts/account-b.json", undefined, "saved account data"],
+    [
+      "accounts/account-b.json",
+      '{"pendingStaleAccountCleanup":{"aliasId":null,"staleAccounts":["invalid"]}}',
+      "saved login recovery state is invalid",
+    ],
+  ])("rejects a cold send when %s is unreadable or invalid (%s)", async (relativePath, raw, message) => {
+    const { sendText, fetch } = await prepareColdOutbound();
+    const file = path.join(stateDir, "openclaw-weixin", ...relativePath.split("/"));
+    if (raw !== undefined) fs.writeFileSync(file, raw);
+    else {
+      const read = fs.readFileSync.bind(fs);
+      vi.spyOn(fs, "readFileSync").mockImplementation((target, options) => {
+        if (target === file) throw Object.assign(new Error(file), { code: "EACCES" });
+        return read(target, options);
+      });
+    }
+
+    await expect(sendText({ cfg: {}, to: "user-test@im.wechat", text: "hello" })).rejects.toThrow(message);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(mocks.logger.warn.mock.calls.flat().join(" ")).not.toContain(file);
+  });
+
+  it("uses the only enabled account when a disabled peer is awaiting cleanup", async () => {
+    const { sendText, fetch } = await prepareColdOutbound();
+    const { saveWeixinAccount } = await import("../auth/accounts.js");
+    saveWeixinAccount("account-b", {
+      userId: "test-owner",
+      pendingStaleAccountCleanup: { aliasId: null, staleAccounts: [{ id: "account-a", primaryId: "account-a" }] },
+    });
+    fs.writeFileSync(accountFilePath("account-a"), "{invalid");
+    const cfg = { channels: { "openclaw-weixin": { accounts: { "account-a": { enabled: false } } } } };
+
+    await expect(sendText({ cfg, to: "user-test@im.wechat", text: "hello" })).resolves.toMatchObject({
+      channel: "openclaw-weixin",
+    });
+    expect(fetch.mock.calls[0]?.[1]?.headers).toMatchObject({ Authorization: "Bearer bot-token-account-b" });
+  });
 
   it.each(["attachment", "text fallback through an alias"])(
     "uses a persisted token for a cold media %s",
@@ -223,6 +316,31 @@ describe("context-token-store", () => {
     ).rejects.toThrow(message);
     expect(fetch).not.toHaveBeenCalled();
   });
+
+  it.each(["missing", "malformed", "unreadable"])(
+    "rejects a sole candidate's %s token before media I/O",
+    async (failure) => {
+      const { sendMedia, fetch } = await prepareColdOutbound(["account-b"]);
+      fetch.mockRejectedValue(new Error("unexpected media fetch"));
+      const file = accountFilePath("account-b");
+      if (failure === "missing") {
+        fs.unlinkSync(file);
+      } else if (failure === "malformed") {
+        fs.writeFileSync(file, "{invalid");
+      } else {
+        const read = fs.readFileSync.bind(fs);
+        vi.spyOn(fs, "readFileSync").mockImplementation((target, options) => {
+          if (target === file) throw Object.assign(new Error("synthetic read failure"), { code: "EACCES" });
+          return read(target, options);
+        });
+      }
+
+      await expect(
+        sendMedia({ cfg: {}, to: "user-test@im.wechat", text: "", mediaUrl: "https://media.example.test/file.txt" }),
+      ).rejects.toThrow("contextToken missing");
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     ["a matching token", '{"user-test@im.wechat":"token-disabled"}'],
@@ -416,6 +534,7 @@ describe("context-token-store", () => {
     });
 
     expect(() => store.clearContextTokensForAccount("account-a")).toThrow("could not clear stored context tokens");
+    store.restoreContextTokens("account-a");
 
     expect(readAccountFile("account-a")).toEqual({ "user-a": "token-stale" });
     expect(store.getContextToken("account-a", "user-a")).toBeUndefined();
@@ -426,6 +545,8 @@ describe("context-token-store", () => {
     store.setContextToken("account-a", "user-b", "token-fresh");
     expect(readAccountFile("account-a")).toEqual({ "user-b": "token-fresh" });
     writeAccountFile("account-a", { "user-c": "token-c" });
+    store.restoreContextTokens("account-a");
+    fs.unlinkSync(accountFilePath("account-a"));
     expect(store.getContextToken("account-a", "user-c")).toBe("token-c");
   });
 
