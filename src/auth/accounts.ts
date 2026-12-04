@@ -92,12 +92,17 @@ function loadAccountAliasMap(strict = false): WeixinAccountAliasMap {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw new TypeError("expected an account alias map");
     }
-    const out: WeixinAccountAliasMap = {};
+    const out: WeixinAccountAliasMap = Object.create(null);
     for (const [alias, primary] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof alias !== "string" || typeof primary !== "string") continue;
+      if (typeof primary !== "string" || !alias.trim() || !primary.trim()) {
+        if (strict) throw new TypeError("expected nonempty account alias and primary ids");
+        continue;
+      }
       const a = alias.trim();
       const p = primary.trim();
-      if (!a || !p) continue;
+      if (strict && (normalizeAccountId(a) !== a || !isStoredAccountId(p))) {
+        throw new TypeError("expected valid account alias and primary ids");
+      }
       out[a] = p;
     }
     return out;
@@ -114,17 +119,25 @@ function writeAccountAliasMap(map: WeixinAccountAliasMap): void {
 
 /** Resolve alias → primary hash, or return the id itself when it is already primary. */
 export function resolvePrimaryAccountId(accountId: string): string {
+  return primaryAccountIdFromAliases(accountId, loadAccountAliasMap());
+}
+
+function primaryAccountIdFromAliases(accountId: string, aliases: WeixinAccountAliasMap): string {
   const id = normalizeAccountId(accountId.trim());
   if (!id) return id;
-  const mapped = loadAccountAliasMap()[id];
+  const mapped = Object.hasOwn(aliases, id) ? aliases[id] : undefined;
   return mapped ? normalizeAccountId(mapped) || id : id;
 }
 
 /** Reverse lookup: primary hash → public alias (if any). */
 export function resolveAliasForPrimaryAccountId(primaryId: string): string | null {
+  return aliasForPrimaryAccountId(primaryId, loadAccountAliasMap());
+}
+
+function aliasForPrimaryAccountId(primaryId: string, aliases: WeixinAccountAliasMap): string | null {
   const primary = normalizeAccountId(primaryId.trim());
   if (!primary) return null;
-  for (const [alias, target] of Object.entries(loadAccountAliasMap())) {
+  for (const [alias, target] of Object.entries(aliases)) {
     if (normalizeAccountId(target) === primary) return alias;
   }
   return null;
@@ -194,7 +207,7 @@ function unbindAliasesForPrimaryId(primaryId: string): void {
  * bot token. Never move sync / context / allow-list state between identities.
  */
 function assertAliasCredentialCompatible(aliasId: string, primaryToken: string): void {
-  const leftoverToken = loadWeixinAccount(aliasId)?.token?.trim();
+  const leftoverToken = loadWeixinAccount(aliasId, true)?.token?.trim();
   if (leftoverToken && leftoverToken !== primaryToken.trim()) {
     throw new Error(
       "weixin: requested --account alias already has credentials for a different bot. " +
@@ -243,17 +256,17 @@ type PendingLogin = { aliasId: string | null; staleAccounts?: StaleAccountTarget
 
 function findStaleAccountsForUserId(keepAccountIds: string | readonly string[], userId: string): StaleAccountTarget[] {
   if (!userId) return [];
-  loadAccountAliasMap(true);
+  const aliases = loadAccountAliasMap(true);
   const keep = new Set(
     (Array.isArray(keepAccountIds) ? keepAccountIds : [keepAccountIds])
-      .map((id) => resolvePrimaryAccountId(id.trim()))
+      .map((id) => primaryAccountIdFromAliases(id, aliases))
       .filter(Boolean),
   );
   if (keep.size === 0) return [];
   const targets: StaleAccountTarget[] = [];
   for (const id of listIndexedWeixinAccountIds(true)) {
     if (!isStoredAccountId(id)) throw new Error("weixin: the saved account index contains an invalid account id");
-    const primaryId = resolvePrimaryAccountId(id);
+    const primaryId = primaryAccountIdFromAliases(id, aliases);
     if (keep.has(primaryId)) continue;
     const rawId = deriveRawAccountId(primaryId);
     const data =
@@ -276,25 +289,34 @@ function removeStaleAccount(
   onClearContextTokens?: (accountId: string) => void,
 ): void {
   const { id, primaryId } = target;
-  // Verify surviving files before retrying a removal. Missing files may have
-  // already been removed by an earlier attempt.
-  const ids = new Set([primaryId, id]);
-  const aliases = loadAccountAliasMap(true);
-  for (const candidate of ids) {
-    const mapped = aliases[normalizeAccountId(candidate)];
-    if (mapped && normalizeAccountId(mapped) !== primaryId) {
-      throw new Error("weixin: a pending stale account is bound to another primary; re-login with a fresh QR");
-    }
-    const data = readAccountFile(resolveAccountPath(candidate), true);
-    if (data && data.userId?.trim() !== userId) {
-      throw new Error("weixin: the owner of a pending stale account changed; re-login with a fresh QR");
-    }
-  }
+  const conflict = staleAccountConflict(target, userId, loadAccountAliasMap(true));
+  if (conflict) throw new Error(`weixin: ${conflict}; re-login with a fresh QR`);
   logger.info("clearStaleAccountsForUserId: removing stale account for same userId");
+  const ids = new Set([primaryId, id]);
   for (const candidate of ids) onClearContextTokens?.(candidate);
   for (const candidate of ids) clearWeixinAccount(candidate);
   unbindAliasesForPrimaryId(primaryId);
   for (const candidate of ids) unregisterWeixinAccountId(candidate);
+}
+
+function staleAccountConflict(
+  target: StaleAccountTarget,
+  userId: string,
+  aliases: WeixinAccountAliasMap,
+): string | null {
+  // Verify surviving files before retrying a removal. Missing files may have
+  // already been removed by an earlier attempt.
+  for (const candidate of new Set([target.primaryId, target.id])) {
+    const normalized = normalizeAccountId(candidate);
+    if (Object.hasOwn(aliases, normalized) && primaryAccountIdFromAliases(candidate, aliases) !== target.primaryId) {
+      return "a pending stale account is bound to another primary";
+    }
+    const data = readAccountFile(resolveAccountPath(candidate), true);
+    if (data && data.userId?.trim() !== userId) {
+      return "the owner of a pending stale account changed";
+    }
+  }
+  return null;
 }
 
 function isStoredAccountId(value: unknown): value is string {
@@ -303,23 +325,27 @@ function isStoredAccountId(value: unknown): value is string {
   return value === normalized || value === deriveRawAccountId(normalized);
 }
 
+function isValidPendingLogin(primaryId: string, value: PendingLogin): boolean {
+  return Boolean(
+    value &&
+      (value.aliasId === null ||
+        (typeof value.aliasId === "string" && resolveLoginAccountAlias(value.aliasId, primaryId) === value.aliasId)) &&
+      (value.staleAccounts === undefined ||
+        (Array.isArray(value.staleAccounts) &&
+          value.staleAccounts.every(
+            (target) =>
+              target &&
+              isStoredAccountId(target.id) &&
+              isStoredAccountId(target.primaryId) &&
+              normalizeAccountId(target.primaryId) === target.primaryId &&
+              normalizeAccountId(target.id) !== primaryId &&
+              target.primaryId !== primaryId,
+          ))),
+  );
+}
+
 function validatePendingLogin(primaryId: string, value: PendingLogin): void {
-  if (
-    !value ||
-    (value.aliasId !== null &&
-      (typeof value.aliasId !== "string" || normalizeAccountId(value.aliasId) !== value.aliasId)) ||
-    (value.staleAccounts !== undefined &&
-      (!Array.isArray(value.staleAccounts) ||
-        value.staleAccounts.some(
-          (target) =>
-            !target ||
-            !isStoredAccountId(target.id) ||
-            !isStoredAccountId(target.primaryId) ||
-            normalizeAccountId(target.primaryId) !== target.primaryId ||
-            normalizeAccountId(target.id) === primaryId ||
-            target.primaryId === primaryId,
-        )))
-  ) {
+  if (!isValidPendingLogin(primaryId, value)) {
     throw new Error("weixin: saved login recovery state is invalid; re-login with a fresh QR");
   }
 }
@@ -360,10 +386,12 @@ export type PersistWeixinLoginAccountsResult = {
  * alias ids (or other drop candidates) so one bot token never starts two monitors.
  */
 function publishPrimaryAccountIndex(primaryId: string, dropFromIndex: readonly string[] = []): void {
-  const aliasKeys = new Set(Object.keys(loadAccountAliasMap(true)));
-  const drop = new Set([...dropFromIndex, ...aliasKeys].map((id) => id.trim()).filter((id) => id && id !== primaryId));
+  const aliases = loadAccountAliasMap(true);
+  const drop = new Set(
+    [...dropFromIndex, ...Object.keys(aliases)].map((id) => id.trim()).filter((id) => id && id !== primaryId),
+  );
   const next = listIndexedWeixinAccountIds(true)
-    .map((id) => resolvePrimaryAccountId(id))
+    .map((id) => primaryAccountIdFromAliases(id, aliases))
     .filter((id) => id && id !== primaryId && !drop.has(id));
   const deduped: string[] = [];
   const seen = new Set<string>();
@@ -392,12 +420,13 @@ function completePendingLogin(
     throw new Error("weixin: saved login recovery state is missing credentials or owner; re-login with a fresh QR");
   }
   const filePath = resolveAccountPath(primaryId);
-  const staleAccounts = pending.staleAccounts ?? findStaleAccountsForUserId(primaryId, userId);
+  const { aliasId } = pending;
+  const staleAccounts =
+    pending.staleAccounts ?? findStaleAccountsForUserId(aliasId ? [primaryId, aliasId] : primaryId, userId);
   if (pending.staleAccounts === undefined) {
     writeJsonFileAtomic(filePath, { ...data, pendingStaleAccountCleanup: { ...pending, staleAccounts } });
   }
 
-  const { aliasId } = pending;
   if (aliasId) {
     assertAliasCredentialCompatible(aliasId, token);
     bindWeixinAccountAlias(aliasId, primaryId);
@@ -410,6 +439,12 @@ function completePendingLogin(
 }
 
 function findPendingLogin(requestedId: string | null, resolvedPrimaryId: string | null): string | undefined {
+  if (
+    resolvedPrimaryId &&
+    readAccountFile(resolveAccountPath(resolvedPrimaryId), true)?.pendingStaleAccountCleanup !== undefined
+  ) {
+    return resolvedPrimaryId;
+  }
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(resolveAccountsDir(), { withFileTypes: true });
@@ -451,25 +486,37 @@ export function persistWeixinLoginAccounts(params: {
     throw new Error("weixin: bot accountId is required after login");
   }
   const aliasId = resolveLoginAccountAlias(params.requestedAccountId, primaryId);
-  const existing = readAccountFile(resolveAccountPath(primaryId), true);
+  const existing = readAccountFile(resolveAccountPath(primaryId), "confirmed");
   const savedOwner = existing?.userId?.trim() ?? "";
   const confirmedOwner = params.userId?.trim();
   const previous = existing?.pendingStaleAccountCleanup;
-  if (previous !== undefined) {
-    validatePendingLogin(primaryId, previous);
-    if (confirmedOwner !== undefined && savedOwner !== confirmedOwner) {
-      throw new Error("weixin: complete pending cleanup before changing the account owner");
-    }
+  let staleAccounts: StaleAccountTarget[] | undefined = confirmedOwner ? undefined : [];
+  if (previous !== undefined && !isValidPendingLogin(primaryId, previous)) {
+    logger.warn("persistWeixinLoginAccounts: replacing invalid recovery data after QR confirmation");
+  } else if (previous?.staleAccounts !== undefined) {
+    const userId = confirmedOwner ?? savedOwner;
+    const aliases = loadAccountAliasMap(true);
+    const keep = [primaryId, ...(aliasId ? [aliasId, primaryAccountIdFromAliases(aliasId, aliases)] : [])];
+    const retained =
+      userId === savedOwner
+        ? previous.staleAccounts.filter((target) => {
+            if (keep.includes(target.primaryId) || keep.includes(normalizeAccountId(target.id))) return false;
+            return !staleAccountConflict(target, userId, aliases);
+          })
+        : [];
+    staleAccounts = [
+      ...new Map(
+        [...findStaleAccountsForUserId(keep, confirmedOwner ?? ""), ...retained].map((target) => [target.id, target]),
+      ).values(),
+    ];
+  } else if (previous && confirmedOwner === undefined && savedOwner) {
+    staleAccounts = undefined;
   }
-  const pendingStaleAccountCleanup = {
-    aliasId: aliasId ?? previous?.aliasId ?? null,
-    staleAccounts: previous ? previous.staleAccounts : confirmedOwner ? undefined : [],
-  };
   saveWeixinAccount(primaryId, {
     token: params.token,
     baseUrl: params.baseUrl,
     userId: params.userId,
-    pendingStaleAccountCleanup,
+    pendingStaleAccountCleanup: { aliasId, staleAccounts },
   });
   return completePendingLogin(primaryId, params.onClearContextTokens);
 }
@@ -491,7 +538,7 @@ export function migrateBoundAccountToAlias(params: {
   // primary id unknown until we resolve the source credential; pass "" so only
   // sentinel / UUID / empty checks apply before we know the hash id.
   const aliasId = resolveLoginAccountAlias(params.requestedAccountId, "");
-  const existingPrimary = aliasId ? resolvePrimaryAccountId(aliasId) : null;
+  const existingPrimary = aliasId ? primaryAccountIdFromAliases(aliasId, loadAccountAliasMap(true)) : null;
   const pendingPrimary = findPendingLogin(aliasId, existingPrimary);
   if (pendingPrimary) {
     return completePendingLogin(pendingPrimary, params.onClearContextTokens);
@@ -542,16 +589,11 @@ export function migrateBoundAccountToAlias(params: {
     return null;
   }
 
-  assertAliasCredentialCompatible(aliasId, token);
-  bindWeixinAccountAlias(aliasId, source.primary);
-  publishPrimaryAccountIndex(source.primary, [aliasId]);
-
-  if (source.data.userId?.trim()) {
-    clearStaleAccountsForUserId([source.primary], source.data.userId.trim(), params.onClearContextTokens);
-  }
-
-  logger.info("migrateBoundAccountToAlias: bound alias mapping onto primary bot id");
-  return { primaryId: source.primary, aliasId, canonicalId: source.primary };
+  writeJsonFileAtomic(resolveAccountPath(source.primary), {
+    ...source.data,
+    pendingStaleAccountCleanup: { aliasId, staleAccounts: source.data.userId?.trim() ? undefined : [] },
+  });
+  return completePendingLogin(source.primary, params.onClearContextTokens);
 }
 
 // ---------------------------------------------------------------------------
@@ -592,7 +634,7 @@ function loadLegacyToken(): string | undefined {
   }
 }
 
-function readAccountFile(filePath: string, strict = false): WeixinAccountData | null {
+function readAccountFile(filePath: string, strict: boolean | "confirmed" = false): WeixinAccountData | null {
   try {
     const data: unknown = JSON.parse(fs.readFileSync(filePath, "utf-8"));
     if (!data || typeof data !== "object" || Array.isArray(data)) {
@@ -602,21 +644,22 @@ function readAccountFile(filePath: string, strict = false): WeixinAccountData | 
   } catch (error) {
     if (!strict || isMissingStateFile(error)) return null;
     logger.warn(`saved account read failed: ${redactError(error)}`);
+    if (strict === "confirmed" && (error instanceof SyntaxError || error instanceof TypeError)) return null;
     throw new Error("weixin: could not read saved account data");
   }
 }
 
 /** Load account data by ID, with compatibility fallbacks. */
-export function loadWeixinAccount(accountId: string): WeixinAccountData | null {
+export function loadWeixinAccount(accountId: string, strict = false): WeixinAccountData | null {
   // Primary: try given accountId (normalized IDs written after this change).
-  const primary = readAccountFile(resolveAccountPath(accountId));
+  const primary = readAccountFile(resolveAccountPath(accountId), strict);
   if (primary) return primary;
 
   // Compatibility: if the given ID is normalized, derive the old raw filename
   // (e.g. "b0f5860fdecb-im-bot" → "b0f5860fdecb@im.bot") for existing installs.
   const rawId = deriveRawAccountId(accountId);
   if (rawId) {
-    const compat = readAccountFile(resolveAccountPath(rawId));
+    const compat = readAccountFile(resolveAccountPath(rawId), strict);
     if (compat) return compat;
   }
 
@@ -823,15 +866,40 @@ type WeixinSectionConfig = WeixinAccountConfig & {
  * Alias keys are never returned — they resolve via {@link resolveWeixinAccount}.
  */
 export function listWeixinAccountIds(_cfg: OpenClawConfig): string[] {
+  return listPrimaryAccountIds(loadAccountAliasMap());
+}
+
+function listPrimaryAccountIds(aliases: WeixinAccountAliasMap, strict = false): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const id of listIndexedWeixinAccountIds()) {
-    const primary = resolvePrimaryAccountId(id);
+  for (const id of listIndexedWeixinAccountIds(strict)) {
+    if (strict && !isStoredAccountId(id))
+      throw new Error("weixin: the saved account index contains an invalid account id");
+    const primary = primaryAccountIdFromAliases(id, aliases);
     if (!primary || seen.has(primary)) continue;
     seen.add(primary);
     out.push(primary);
   }
   return out;
+}
+
+/** Resolve automatic outbound candidates from the same alias snapshot and respect active recovery plans. */
+export function listWeixinOutboundAccounts(cfg: OpenClawConfig): ResolvedWeixinAccount[] {
+  const aliases = loadAccountAliasMap(true);
+  const pendingRemovals = new Set<string>();
+  const accounts = listPrimaryAccountIds(aliases, true).map((primaryId) => {
+    const data = loadWeixinAccount(primaryId, true);
+    const pending = data?.pendingStaleAccountCleanup;
+    if (pending !== undefined) {
+      validatePendingLogin(primaryId, pending);
+      for (const target of pending.staleAccounts ?? []) pendingRemovals.add(target.primaryId);
+    }
+    return buildWeixinAccount(cfg, primaryId, primaryId, aliases, data);
+  });
+  if (accounts.some((account) => account.enabled && pendingRemovals.has(account.primaryId))) {
+    throw new Error("weixin: cannot determine which account to use during pending stale-account cleanup");
+  }
+  return accounts;
 }
 
 /** Resolve a weixin account by ID (alias or primary), merging config and stored credentials. */
@@ -841,14 +909,25 @@ export function resolveWeixinAccount(cfg: OpenClawConfig, accountId?: string | n
     throw new Error("weixin: accountId is required (no default account)");
   }
   const requestedId = normalizeAccountId(raw);
-  const primaryId = resolvePrimaryAccountId(requestedId);
-  const aliasId = resolveAliasForPrimaryAccountId(primaryId);
+  const aliases = loadAccountAliasMap();
+  const primaryId = primaryAccountIdFromAliases(requestedId, aliases);
+  const data = loadWeixinAccount(primaryId) ?? loadWeixinAccount(requestedId);
+  return buildWeixinAccount(cfg, requestedId, primaryId, aliases, data);
+}
+
+function buildWeixinAccount(
+  cfg: OpenClawConfig,
+  requestedId: string,
+  primaryId: string,
+  aliases: WeixinAccountAliasMap,
+  accountData: WeixinAccountData | null,
+): ResolvedWeixinAccount {
+  const aliasId = aliasForPrimaryAccountId(primaryId, aliases);
   const section = cfg.channels?.["openclaw-weixin"] as WeixinSectionConfig | undefined;
   const accounts = section?.accounts;
   const accountCfg: WeixinAccountConfig =
     accounts?.[requestedId] ?? (aliasId ? accounts?.[aliasId] : undefined) ?? accounts?.[primaryId] ?? section ?? {};
 
-  const accountData = loadWeixinAccount(primaryId) ?? loadWeixinAccount(requestedId);
   const token = accountData?.token?.trim() || undefined;
   const stateBaseUrl = accountData?.baseUrl?.trim() || "";
 

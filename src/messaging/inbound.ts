@@ -158,7 +158,6 @@ function lookupContextToken(accountId: string, userId: string): { token?: string
       logger.warn(`getContextToken: failed to read account-scoped state: ${formatContextTokenStoreError(err)}`);
       return { unreadable: true };
     }
-    if (token !== undefined) contextTokenStore.set(key, token);
   }
   logger.debug(`getContextToken: found=${token !== undefined} storeSize=${contextTokenStore.size}`);
   return { token };

@@ -128,6 +128,47 @@ describe("context-token-store", () => {
     });
   });
 
+  it("does not select a persisted stale account in another process while cleanup is pending", async () => {
+    const { sendText, fetch } = await prepareColdOutbound();
+    const { saveWeixinAccount } = await import("../auth/accounts.js");
+    const to = "user-test@im.wechat";
+    writeAccountFile("account-a", { [to]: "stale-token" });
+    writeAccountFile("account-b", {});
+    saveWeixinAccount("account-b", {
+      userId: "test-owner",
+      pendingStaleAccountCleanup: { aliasId: null, staleAccounts: [{ id: "account-a", primaryId: "account-a" }] },
+    });
+
+    await expect(sendText({ cfg: {}, to, text: "hello" })).rejects.toThrow("pending stale-account cleanup");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["invalid JSON", "invalid alias entry", "EACCES"])(
+    "rejects automatic selection with %s in the alias map",
+    async (failure) => {
+      const { sendText, fetch } = await prepareColdOutbound();
+      const { bindWeixinAccountAlias } = await import("../auth/accounts.js");
+      bindWeixinAccountAlias("disabled-alias", "account-b");
+      const aliases = path.join(stateDir, "openclaw-weixin", "account-aliases.json");
+      if (failure === "invalid JSON") {
+        fs.writeFileSync(aliases, "{invalid");
+      } else if (failure === "invalid alias entry") {
+        fs.writeFileSync(aliases, '{"disabled-alias":null}');
+      } else {
+        const read = fs.readFileSync.bind(fs);
+        vi.spyOn(fs, "readFileSync").mockImplementation((file, options) => {
+          if (file === aliases) throw Object.assign(new Error(aliases), { code: "EACCES" });
+          return read(file, options);
+        });
+      }
+
+      const cfg = { channels: { "openclaw-weixin": { accounts: { "disabled-alias": { enabled: false } } } } };
+      await expect(sendText({ cfg, to: "user-test@im.wechat", text: "hello" })).rejects.toThrow("account alias map");
+      expect(fetch).not.toHaveBeenCalled();
+      expect(mocks.logger.warn.mock.calls.flat().join(" ")).not.toContain(aliases);
+    },
+  );
+
   it.each(["attachment", "text fallback through an alias"])(
     "uses a persisted token for a cold media %s",
     async (kind) => {
@@ -268,6 +309,19 @@ describe("context-token-store", () => {
     writeAccountFile("account-a", { "user-a": "token-a", "USER-B": "token-new" });
 
     expect(store.getContextToken("account-a", "user-b")).toBe("token-new");
+  });
+
+  it("reads a refreshed snapshot for the same recipient without replacing a locally updated token", async () => {
+    const store = await loadStore();
+    writeAccountFile("account-a", { "user-a": "token-first" });
+    expect(store.getContextToken("account-a", "user-a")).toBe("token-first");
+
+    writeAccountFile("account-a", { "user-a": "token-refreshed" });
+    expect(store.getContextToken("account-a", "user-a")).toBe("token-refreshed");
+
+    store.setContextToken("account-a", "user-a", "token-local");
+    writeAccountFile("account-a", { "user-a": "token-other-process" });
+    expect(store.getContextToken("account-a", "user-a")).toBe("token-local");
   });
 
   it("keeps the previous complete snapshot visible until a gateway write is renamed", async () => {

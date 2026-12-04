@@ -113,15 +113,17 @@ existing client message IDs and never re-enters another hook-owning send path.
 
 Outbound token lookup uses the primary account's cache first and reads that
 account's persisted tokens on a miss, even if the gateway has not started.
-On-demand reads cache only the requested recipient and do not replace cached
-tokens. Automatic selection considers only enabled accounts. With multiple
+On-demand reads do not populate the gateway cache, so later sends see refreshed
+snapshots. Automatic selection considers only enabled accounts. With multiple
 enabled accounts, exactly one must match and every candidate must be checked.
 An absent token file is a non-match; an unreadable or malformed file prevents
 automatic selection. Gateway startup skips malformed entries so it can retain
 valid tokens. Snapshots are replaced atomically. If a write fails, a hot reload
 keeps the updated token in memory instead of restoring its older value from disk.
 A process that cannot remove a stale account's token file will not read that
-snapshot or treat it as a non-match. A confirmed login records its alias and
+snapshot or treat it as a non-match. Automatic selection also checks the saved
+alias map and stops if an enabled candidate is in a published cleanup plan, even
+in a different process. A confirmed login records its alias and
 stale-account targets in the primary credential file before publishing the index.
 A subsequent login can recover the primary even if it is not indexed yet, and
 replay partial cleanup without guessing between pending accounts. The recovery
