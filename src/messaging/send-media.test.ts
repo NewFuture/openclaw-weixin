@@ -117,4 +117,48 @@ describe("sendWeixinMediaFile", () => {
     await sendWeixinMediaFile({ ...baseParams, filePath: "/tmp/data.xyz" });
     expect(mockUploadFileAttachmentToWeixin).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    { label: "video", filePath: "/tmp/clip.mp4", upload: mockUploadVideoToWeixin, send: mockSendVideoMessageWeixin },
+    { label: "image", filePath: "/tmp/photo.png", upload: mockUploadFileToWeixin, send: mockSendImageMessageWeixin },
+    {
+      label: "file",
+      filePath: "/tmp/doc.pdf",
+      upload: mockUploadFileAttachmentToWeixin,
+      send: mockSendFileMessageWeixin,
+    },
+  ])("re-reads and validates contextToken after $label upload before sending", async ({ filePath, upload, send }) => {
+    let currentToken: string | undefined = "ctx-initial";
+    upload.mockImplementationOnce(async () => {
+      currentToken = "ctx-refreshed";
+      return fakeUploaded;
+    });
+    send.mockResolvedValueOnce({ messageId: "m1" });
+
+    await sendWeixinMediaFile({
+      ...baseParams,
+      filePath,
+      resolveContextToken: () => currentToken,
+    });
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        opts: expect.objectContaining({ contextToken: "ctx-refreshed" }),
+      }),
+    );
+
+    send.mockClear();
+    upload.mockImplementationOnce(async () => {
+      currentToken = undefined;
+      return fakeUploaded;
+    });
+
+    await expect(
+      sendWeixinMediaFile({
+        ...baseParams,
+        filePath,
+        resolveContextToken: () => currentToken,
+      }),
+    ).rejects.toThrow("contextToken missing");
+    expect(send).not.toHaveBeenCalled();
+  });
 });
