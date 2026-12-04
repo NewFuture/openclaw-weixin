@@ -68,6 +68,8 @@ vi.mock("./auth/accounts.js", () => ({
   CDN_BASE_URL: "https://cdn.example.test",
   DEFAULT_BASE_URL: "https://api.example.test",
   listWeixinAccountIds: mocks.listAccountIds,
+  listWeixinOutboundAccounts: (cfg: OpenClawConfig) =>
+    mocks.listAccountIds(cfg).map((id) => mocks.resolveAccount(cfg, id)),
   loadWeixinAccount: vi.fn(),
   persistWeixinLoginAccounts: mocks.persistLoginAccounts,
   migrateBoundAccountToAlias: mocks.migrateBoundAccount,
@@ -303,7 +305,7 @@ describe("weixinPlugin outbound account resolution", () => {
     mocks.findAccountIdsByContextToken.mockReturnValue(["account-a", "account-b"]);
 
     await expect(requireSendText()({ cfg, to: recipient, text: "hello" })).rejects.toThrow("weixin: ambiguous account");
-    expect(mocks.resolveAccount).not.toHaveBeenCalled();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
   });
 
   it("rejects missing account context instead of choosing a sender", async () => {
@@ -312,7 +314,7 @@ describe("weixinPlugin outbound account resolution", () => {
     await expect(requireSendText()({ cfg, to: recipient, text: "hello" })).rejects.toThrow(
       "weixin: cannot determine which account to use",
     );
-    expect(mocks.resolveAccount).not.toHaveBeenCalled();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
   });
 
   it("rejects outbound sends when no accounts are registered", async () => {
@@ -321,6 +323,19 @@ describe("weixinPlugin outbound account resolution", () => {
     await expect(requireSendText()({ cfg, to: recipient, text: "hello" })).rejects.toThrow(
       "weixin: no accounts registered",
     );
+  });
+
+  it.each(["text", "media"])("does not automatically send %s from a single disabled account", async (kind) => {
+    mocks.listAccountIds.mockReturnValue(["account-a"]);
+    mocks.resolveAccount.mockReturnValue(makeAccount("account-a", { enabled: false }));
+    const send = kind === "text" ? requireSendText() : requireSendMedia();
+
+    const mediaUrl = kind === "media" ? "https://media.example.test/reply.png" : undefined;
+    await expect(send({ cfg, to: recipient, text: "hello", mediaUrl })).rejects.toThrow("no enabled accounts");
+    expect(mocks.getContextToken).not.toHaveBeenCalled();
+    expect(mocks.downloadRemote).not.toHaveBeenCalled();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+    expect(mocks.sendMedia).not.toHaveBeenCalled();
   });
 
   it("does not rerun host-owned hooks in the direct transport adapter", async () => {
@@ -357,7 +372,7 @@ describe("weixinPlugin outbound account resolution", () => {
       const send = kind === "text" ? requireSendText() : requireSendMedia();
       const result = await send({ cfg, to: recipient, text: "caption", mediaUrl, accountId: "leader" });
 
-      expect(mocks.resolveAccount).toHaveBeenCalledExactlyOnceWith(cfg, "leader");
+      expect(mocks.resolveAccount).toHaveBeenCalledExactlyOnceWith(cfg, "leader", { outbound: true });
       expect(mocks.assertSessionActive).toHaveBeenCalledWith("primary-test");
       expect(mocks.getContextToken).toHaveBeenCalledWith("primary-test", recipient);
       expect(hasMedia ? mocks.sendMedia : mocks.sendMessage).toHaveBeenCalledWith(
@@ -390,6 +405,90 @@ describe("weixinPlugin outbound account resolution", () => {
       state === "paused" ? "synthetic paused session" : "weixin not configured",
     );
     expect(mocks.sendMessage).not.toHaveBeenCalled();
+    expect(mocks.sendMedia).not.toHaveBeenCalled();
+  });
+
+  it("re-reads a refreshed context token after awaiting a remote media download", async () => {
+    const download = createDeferred<string>();
+    mocks.downloadRemote.mockReturnValueOnce(download.promise);
+    mocks.getContextToken.mockReturnValue("context-token-old");
+
+    const pending = requireSendMedia()({
+      cfg,
+      to: recipient,
+      text: "caption",
+      mediaUrl: "https://media.example.test/reply.png",
+      accountId: "account-a",
+    });
+
+    await vi.waitFor(() => expect(mocks.downloadRemote).toHaveBeenCalledOnce());
+    mocks.getContextToken.mockReturnValue("context-token-refreshed");
+    download.resolve("C:\\synthetic\\remote.png");
+
+    await expect(pending).resolves.toEqual({ channel: "openclaw-weixin", messageId: "media-message-test" });
+    expect(mocks.sendMedia).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        opts: expect.objectContaining({ contextToken: "context-token-refreshed" }),
+        resolveContextToken: expect.any(Function),
+      }),
+    );
+    mocks.getContextToken.mockReturnValue("context-token-post-upload");
+    const call = mocks.sendMedia.mock.calls[0]?.[0] as { resolveContextToken?: () => string | undefined };
+    expect(call.resolveContextToken?.()).toBe("context-token-post-upload");
+  });
+
+  it("passes a live contextToken resolver to sendWeixinMediaFile for local media uploads", async () => {
+    mocks.getContextToken.mockReturnValue("context-token-old");
+
+    await expect(
+      requireSendMedia()({
+        cfg,
+        to: recipient,
+        text: "caption",
+        mediaUrl: "C:\\synthetic\\reply.png",
+        accountId: "account-a",
+      }),
+    ).resolves.toEqual({ channel: "openclaw-weixin", messageId: "media-message-test" });
+
+    mocks.getContextToken.mockReturnValue("context-token-after-upload");
+    const call = mocks.sendMedia.mock.calls[0]?.[0] as { resolveContextToken?: () => string | undefined };
+    expect(call.resolveContextToken?.()).toBe("context-token-after-upload");
+  });
+
+  it("rejects before upload if the context token disappears during a remote media download", async () => {
+    const download = createDeferred<string>();
+    mocks.downloadRemote.mockReturnValueOnce(download.promise);
+    mocks.getContextToken.mockReturnValue("context-token-old");
+
+    const pending = requireSendMedia()({
+      cfg,
+      to: recipient,
+      text: "caption",
+      mediaUrl: "https://media.example.test/reply.png",
+      accountId: "account-a",
+    });
+
+    await vi.waitFor(() => expect(mocks.downloadRemote).toHaveBeenCalledOnce());
+    mocks.getContextToken.mockReturnValue(undefined);
+    download.resolve("C:\\synthetic\\remote.png");
+
+    await expect(pending).rejects.toThrow("contextToken missing");
+    expect(mocks.sendMedia).not.toHaveBeenCalled();
+  });
+
+  it("rejects a missing context token before starting a remote media download", async () => {
+    mocks.getContextToken.mockReturnValue(undefined);
+
+    await expect(
+      requireSendMedia()({
+        cfg,
+        to: recipient,
+        text: "caption",
+        mediaUrl: "https://media.example.test/reply.png",
+        accountId: "account-a",
+      }),
+    ).rejects.toThrow("contextToken missing");
+    expect(mocks.downloadRemote).not.toHaveBeenCalled();
     expect(mocks.sendMedia).not.toHaveBeenCalled();
   });
 

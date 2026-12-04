@@ -14,6 +14,16 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/) format.
   by scanning the login QR code again and completing confirmation.
 - **Media downloads:** Inbound CDN and outbound remote media use OpenClaw's
   guarded fetch and enforce download size and time limits.
+- **Development and packaging:** Pin OpenClaw `2026.12.2` and audit the latest stable December
+  patch. Update the ClawHub archive reader to `tar` 8 and upgrade the audited host's `ws` dependency.
+  The minimum supported OpenClaw and Node.js versions do not change.
+- **Proactive delivery:** On a cache miss, a process that has not started the gateway can load persisted,
+  account-scoped context tokens without caching disk reads. Automatic selection considers only enabled accounts and
+  stops on ambiguous matches, unreadable account state, unresolved cleanup plans, or an account awaiting stale cleanup.
+  Explicit sends require a registered primary, readable alias maps, and no pending cleanup targeting that account;
+  media transfers validate the recipient token before I/O and re-read it after download and CDN upload. Gateway writes
+  replace snapshots atomically, persist optional login-recovery metadata on the primary credential file, preserve saved
+  owners and unfinished targets on retry, and clean retained bound-alias files when removing stale primaries.
 
 ## [3.3.2] - 2026-10-29
 

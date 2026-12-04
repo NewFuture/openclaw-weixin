@@ -7,6 +7,7 @@ import type { ResolvedWeixinAccount } from "./auth/accounts.js";
 import {
   DEFAULT_BASE_URL,
   listWeixinAccountIds,
+  listWeixinOutboundAccounts,
   loadWeixinAccount,
   migrateBoundAccountToAlias,
   persistWeixinLoginAccounts,
@@ -54,46 +55,56 @@ function resolveLocalPath(mediaUrl: string): string {
 }
 
 /**
- * Resolve the effective accountId for an outbound message when the caller
+ * Resolve the enabled account for an outbound message when the caller
  * did not provide one (e.g. cron delivery without explicit accountId).
  *
- * Priority:
- *   1. Multiple accounts → match via contextToken for the `to` recipient
- *   2. Single account → use it directly
- *   3. No match → throw a descriptive error
+ * Use the only enabled account directly. With multiple enabled accounts, use
+ * the unique context-token match. Reject missing or ambiguous matches and
+ * unreadable candidate snapshots rather than guessing.
  */
-function resolveOutboundAccountId(cfg: OpenClawConfig, to: string): string {
-  const allIds = listWeixinAccountIds(cfg);
-
-  if (allIds.length === 0) {
+function resolveOutboundAccount(cfg: OpenClawConfig, to: string): ResolvedWeixinAccount {
+  const registered = listWeixinOutboundAccounts(cfg);
+  if (registered.length === 0) {
     throw new Error(`weixin: no accounts registered — run \`openclaw channels login --channel openclaw-weixin\``);
   }
 
-  if (allIds.length === 1) {
-    logger.info(`resolveOutboundAccountId: single account, using ${redactToken(allIds[0])}`);
-    return allIds[0];
+  const accounts = registered.filter((account) => account.enabled);
+  if (accounts.length === 0) {
+    throw new Error("weixin: no enabled accounts for outbound delivery");
   }
 
-  // Multiple accounts: find which ones have a contextToken for the recipient.
-  const matched = findAccountIdsByContextToken(allIds, to);
-
-  if (matched.length === 1) {
-    logger.info(`resolveOutboundAccountId: matched account=${redactToken(matched[0])} for to=${redactToken(to)}`);
-    return matched[0];
+  if (accounts.length === 1) {
+    logger.info(`resolveOutboundAccount: single enabled account, using ${redactToken(accounts[0].primaryId)}`);
+    return accounts[0];
   }
 
-  if (matched.length > 1) {
-    logger.warn(`resolveOutboundAccountId: ambiguous — ${matched.length} accounts matched for to=${redactToken(to)}`);
+  const matchedIds = new Set(
+    findAccountIdsByContextToken(
+      accounts.map((account) => account.primaryId),
+      to,
+    ),
+  );
+  const matches = accounts.filter((account) => matchedIds.has(account.primaryId));
+
+  if (matches.length === 1) {
+    logger.info(
+      `resolveOutboundAccount: matched account=${redactToken(matches[0].primaryId)} for to=${redactToken(to)}`,
+    );
+    return matches[0];
+  }
+
+  if (matches.length > 1) {
+    logger.warn(`resolveOutboundAccount: ambiguous — ${matches.length} accounts matched for to=${redactToken(to)}`);
     throw new Error(
       `weixin: ambiguous account for recipient ` +
-        `(${matched.length} accounts have active sessions with this recipient). ` +
+        `(${matches.length} accounts have active sessions with this recipient). ` +
         `Specify accountId in the delivery config to disambiguate.`,
     );
   }
 
   throw new Error(
     `weixin: cannot determine which account to use for recipient ` +
-      `(${allIds.length} accounts registered, none has an active session with this recipient). ` +
+      `(${accounts.length} enabled accounts, none has an active session with this recipient). ` +
       `Specify accountId in the delivery config, or ensure the recipient has recently messaged the bot.`,
   );
 }
@@ -161,8 +172,9 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
       appendWeixinExecApprovalQuickReplies({ payload, hint });
     },
     sendText: async (ctx) => {
-      const accountId = ctx.accountId || resolveOutboundAccountId(ctx.cfg, ctx.to);
-      const account = resolveWeixinAccount(ctx.cfg, accountId);
+      const account = ctx.accountId
+        ? resolveWeixinAccount(ctx.cfg, ctx.accountId, { outbound: true })
+        : resolveOutboundAccount(ctx.cfg, ctx.to);
       assertSessionActive(account.primaryId);
       if (!account.configured) {
         logger.withAccount(account.primaryId).error("sendText: account not configured");
@@ -181,8 +193,9 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
       return { channel: "openclaw-weixin", messageId: result.messageId };
     },
     sendMedia: async (ctx) => {
-      const accountId = ctx.accountId || resolveOutboundAccountId(ctx.cfg, ctx.to);
-      const account = resolveWeixinAccount(ctx.cfg, accountId);
+      const account = ctx.accountId
+        ? resolveWeixinAccount(ctx.cfg, ctx.accountId, { outbound: true })
+        : resolveOutboundAccount(ctx.cfg, ctx.to);
       const storageAccountId = account.primaryId;
       const aLog = logger.withAccount(storageAccountId);
       assertSessionActive(storageAccountId);
@@ -193,8 +206,13 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
 
       const mediaUrl = ctx.mediaUrl;
       const text = ctx.text ?? "";
+      let contextToken = getContextToken(storageAccountId, ctx.to);
 
       if (mediaUrl && (isLocalFilePath(mediaUrl) || isRemoteUrl(mediaUrl))) {
+        if (!contextToken) {
+          aLog.error("sendMedia: contextToken missing");
+          throw new Error("weixin: contextToken missing; ask the recipient to message the bot before sending media");
+        }
         let filePath: string;
         if (isLocalFilePath(mediaUrl)) {
           filePath = resolveLocalPath(mediaUrl);
@@ -203,19 +221,23 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
           aLog.debug("sendMedia: downloading remote media");
           filePath = await downloadRemoteImageToTemp(mediaUrl, MEDIA_OUTBOUND_TEMP_DIR);
           aLog.debug("sendMedia: remote media downloaded");
+          contextToken = getContextToken(storageAccountId, ctx.to);
+          if (!contextToken) {
+            aLog.error("sendMedia: contextToken missing after remote download");
+            throw new Error("weixin: contextToken missing; ask the recipient to message the bot before sending media");
+          }
         }
-        const contextToken = getContextToken(storageAccountId, ctx.to);
         const result = await sendWeixinMediaFile({
           filePath,
           to: ctx.to,
           text,
           opts: { baseUrl: account.baseUrl, token: account.token, contextToken },
           cdnBaseUrl: account.cdnBaseUrl,
+          resolveContextToken: () => getContextToken(storageAccountId, ctx.to),
         });
         return { channel: "openclaw-weixin", messageId: result.messageId };
       }
 
-      const contextToken = getContextToken(storageAccountId, ctx.to);
       const result = await sendMessageWeixin({
         to: ctx.to,
         text,
@@ -319,16 +341,16 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
             requestedAccountId: account.accountId,
             onClearContextTokens: clearContextTokensForAccount,
           });
-          if (migrated) {
-            void triggerWeixinChannelReload();
+          if (migrated) void triggerWeixinChannelReload();
+          if (migrated?.aliasId) {
             log(`\n已为已绑定账号登记稳定别名（传输层仍使用 bot id）。`);
             logger.info("auth.login: bound already-connected bot to requested alias mapping");
           } else {
             logger.info("auth.login: bot already connected to this OpenClaw");
           }
         } catch (err) {
-          logger.error(`auth.login: already-connected alias binding failed err=${redactError(err)}`);
-          log(`⚠️  账号别名绑定失败，请稍后重试。`);
+          logger.error(`auth.login: already-connected account update failed err=${redactError(err)}`);
+          log(`⚠️  更新已连接账号失败，请稍后重试。`);
           throw err;
         }
       } else {
@@ -498,10 +520,14 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
           });
           if (migrated) {
             void triggerWeixinChannelReload();
-            logger.info("loginWithQrWait: bound already-connected bot to requested alias mapping");
+            logger.info(
+              migrated.aliasId
+                ? "loginWithQrWait: bound already-connected bot to requested alias mapping"
+                : "loginWithQrWait: completed pending stale-account cleanup",
+            );
           }
         } catch (err) {
-          logger.error(`loginWithQrWait: already-connected alias binding failed err=${redactError(err)}`);
+          logger.error(`loginWithQrWait: already-connected account update failed err=${redactError(err)}`);
           throw err;
         }
       }

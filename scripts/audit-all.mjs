@@ -25,17 +25,32 @@ function isVulnerabilityMap(value) {
 
 export function blockingAuditFindings(report) {
   const vulnerabilities = report.vulnerabilities;
-  const blocking = [];
+  const blocking = new Map();
   for (const [name, vulnerability] of Object.entries(vulnerabilities)) {
     const nodes = Array.isArray(vulnerability?.nodes) ? vulnerability.nodes : [];
     const outsideBundledNpm = nodes.filter(
       (node) => !String(node).replaceAll("\\", "/").startsWith(BUNDLED_NPM_PREFIX),
     );
     if (nodes.length === 0 || outsideBundledNpm.length > 0) {
-      blocking.push({ name, nodes: outsideBundledNpm.length > 0 ? outsideBundledNpm : nodes });
+      blocking.set(name, { name, nodes: outsideBundledNpm });
     }
   }
-  return blocking;
+
+  // npm audit propagates the same bundled advisories to npm and its host dependency.
+  for (const name of ["npm", "openclaw"]) {
+    const nodes = blocking.get(name)?.nodes;
+    const via = vulnerabilities[name]?.via;
+    if (
+      nodes?.length === 1 &&
+      String(nodes[0]).replaceAll("\\", "/") === `node_modules/${name}` &&
+      Array.isArray(via) &&
+      via.length > 0 &&
+      via.every((cause) => typeof cause === "string" && Object.hasOwn(vulnerabilities, cause) && !blocking.has(cause))
+    ) {
+      blocking.delete(name);
+    }
+  }
+  return [...blocking.values()];
 }
 
 export function npmAuditLaunch(env = process.env, platform = process.platform, execPath = process.execPath) {

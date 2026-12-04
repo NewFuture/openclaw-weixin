@@ -21,10 +21,20 @@ export async function sendWeixinMediaFile(params: {
   text: string;
   opts: WeixinApiOptions & { contextToken?: string; runId?: string };
   cdnBaseUrl: string;
+  resolveContextToken?: () => string | undefined;
 }): Promise<{ messageId: string }> {
-  const { filePath, to, text, opts, cdnBaseUrl } = params;
+  const { filePath, to, text, opts, cdnBaseUrl, resolveContextToken } = params;
   const mime = getMimeFromFilename(filePath);
   const uploadOpts: WeixinApiOptions = { baseUrl: opts.baseUrl, token: opts.token };
+  const resolveSendOpts = (): WeixinApiOptions & { contextToken?: string; runId?: string } => {
+    if (!resolveContextToken) return opts;
+    const contextToken = resolveContextToken();
+    if (!contextToken) {
+      logger.error("[weixin] sendWeixinMediaFile: contextToken missing after upload");
+      throw new Error("weixin: contextToken missing; ask the recipient to message the bot before sending media");
+    }
+    return { ...opts, contextToken };
+  };
 
   if (mime.startsWith("video/")) {
     logger.info(`[weixin] sendWeixinMediaFile: uploading video to=${redactToken(to)}`);
@@ -37,7 +47,7 @@ export async function sendWeixinMediaFile(params: {
     logger.info(
       `[weixin] sendWeixinMediaFile: video upload done filekey=${redactToken(uploaded.filekey)} size=${uploaded.fileSize}`,
     );
-    return sendVideoMessageWeixin({ to, text, uploaded, opts });
+    return sendVideoMessageWeixin({ to, text, uploaded, opts: resolveSendOpts() });
   }
 
   if (mime.startsWith("image/")) {
@@ -51,7 +61,7 @@ export async function sendWeixinMediaFile(params: {
     logger.info(
       `[weixin] sendWeixinMediaFile: image upload done filekey=${redactToken(uploaded.filekey)} size=${uploaded.fileSize}`,
     );
-    return sendImageMessageWeixin({ to, text, uploaded, opts });
+    return sendImageMessageWeixin({ to, text, uploaded, opts: resolveSendOpts() });
   }
 
   // File attachment: pdf, doc, zip, etc.
@@ -67,5 +77,5 @@ export async function sendWeixinMediaFile(params: {
   logger.info(
     `[weixin] sendWeixinMediaFile: file upload done filekey=${redactToken(uploaded.filekey)} size=${uploaded.fileSize}`,
   );
-  return sendFileMessageWeixin({ to, text, fileName, uploaded, opts });
+  return sendFileMessageWeixin({ to, text, fileName, uploaded, opts: resolveSendOpts() });
 }

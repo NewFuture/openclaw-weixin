@@ -100,7 +100,7 @@ flowchart LR
   F -->|cancelled| G[Return without adapter or backend send]
   F -->|continue| B{Account ID supplied?}
   B -->|yes| C[Resolve configured account]
-  B -->|no| D[Resolve by account-scoped context token]
+  B -->|no| D[Use the only enabled account or match by context token]
   D --> C
   C --> E[Check active session]
   E --> H{Text or media?}
@@ -117,9 +117,34 @@ and independent debug sends retain local hooks; the legacy identity
 `beforeDeliver` disables the SDK's duplicate text modifier. Raw delivery returns
 existing client message IDs and never re-enters another hook-owning send path.
 
-With multiple accounts, an omitted account ID is valid only when exactly one
-account can be selected. Ambiguous or missing context must fail rather than risk
-sending from the wrong bot.
+Outbound token lookup uses the primary account's cache first and reads that
+account's persisted tokens on a miss, even if the gateway has not started.
+On-demand reads do not populate the gateway cache, so later sends see refreshed
+snapshots. Automatic selection considers only enabled accounts. With multiple
+enabled accounts, exactly one must match and every candidate must be checked.
+An absent token file is a non-match; an unreadable or malformed file prevents
+automatic selection. Gateway startup skips malformed entries so it can retain
+valid tokens. Snapshots are replaced atomically. If a write fails, a hot reload
+keeps the updated token in memory instead of restoring its older value from disk.
+A process that cannot remove a stale account's token file will not read that
+snapshot or treat it as a non-match. Both automatic and explicit outbound sends require a readable alias map if one
+exists. Automatic selection also checks cleanup plans for accounts not yet
+indexed, and stops if a plan is unresolved or an enabled candidate is awaiting
+removal. Explicit outbound sends require a registered primary (directly or via
+alias) and reject primaries targeted by a pending cleanup plan while allowing
+unrelated accounts. The shared legacy bot token is only used for a single
+registered primary. Media sends require a recipient token before downloading or
+uploading, and re-read and validate it immediately before sending the media
+message after download and CDN upload complete. A confirmed login records its
+alias and stale-account targets in the primary credential file
+(`pendingStaleAccountCleanup`) before reading shared state to replan or
+publishing the index, preserving a saved owner and unfinished targets when a
+retry omits `ilink_user_id`. Stale cleanup safely removes retained files of
+bound aliases before unbinding them. A subsequent login can recover the primary
+even if it is not indexed yet, and replay partial cleanup without guessing
+between pending accounts. The optional recovery record is cleared only after
+publishing the primary and removing the stale state; older credential writers
+discard unknown fields on downgrade, which loses unfinished recovery work.
 
 ## Persistent state
 
@@ -130,7 +155,7 @@ override applies.
 | --- | --- |
 | `openclaw-weixin/accounts.json` | Registered primary bot-hash account IDs (monitors) |
 | `openclaw-weixin/account-aliases.json` | Optional 1:1 `alias → hash` map for bindings / outbound |
-| `openclaw-weixin/accounts/<accountId>.json` | Token, backend URL, save time, and linked user ID |
+| `openclaw-weixin/accounts/<accountId>.json` | Token, backend URL, save time, linked user ID, and optional confirmed-login recovery record |
 | `openclaw-weixin/accounts/<accountId>.sync.json` | `getUpdates` cursor |
 | `openclaw-weixin/accounts/<accountId>.context-tokens.json` | Recipient context tokens for that account |
 | `openclaw-weixin/replay-dedupe/<accountId>.json` | Inbound getUpdates replay tombstones (24h; newer hosts may map the path to SQLite) |

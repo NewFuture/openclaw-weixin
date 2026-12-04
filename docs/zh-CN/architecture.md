@@ -90,7 +90,7 @@ flowchart LR
   F -->|已取消| G[不进入适配器或后端发送]
   F -->|继续| B{是否提供账号 ID？}
   B -->|是| C[解析已配置账号]
-  B -->|否| D[按账号级 context token 解析]
+  B -->|否| D[使用唯一已启用账号或按 context token 匹配]
   D --> C
   C --> E[检查活跃会话]
   E --> H{文本还是媒体？}
@@ -106,8 +106,21 @@ flowchart LR
 旧版通过原样返回载荷的 `beforeDeliver` 禁用 SDK 的重复文本修改。原始投递返回既有
 客户端消息 ID，不会再次进入另一条拥有 hook 的发送路径。
 
-存在多个账号时，只有恰好能选出一个账号，才允许省略账号 ID。上下文缺失或存在歧义时
-必须失败，不得冒险使用错误的 bot 发送消息。
+出站优先查找主账号内存中的 context token，未命中时读取该账号的持久化记录，即使网关
+尚未启动也能查找。按需读取不会填充网关缓存，后续发送可以看到更新的记录。自动选择只考虑
+已启用账号；存在多个候选账号时，必须能检查全部候选且恰好一个匹配。文件不存在视为不
+匹配，文件无法读取或内容无效时停止自动选择。网关启动时跳过无效条目、保留有效 token。
+网关原子替换持久化文件；写入失败时，热重载保留内存中更新的 token，不会从磁盘恢复其旧值。
+删除旧账号的 token 文件失败后，当前进程不会读取该文件，也不会将其当作不匹配。自动和显式出站都会检查已有别名映射是否可读。自动选择还会检查尚未进入索引的清理记录；
+清理计划尚未完成或已启用的候选账号尚待清理时停止选择。显式出站要求解析后的主账号已在
+索引中，并拒绝尚待清理的目标主账号，同时保留无关已注册账号。只有唯一注册主账号才可使用
+旧版共享凭证。媒体发送在下载或上传前检查收件人 token，并在远程下载及 CDN 上传完成后、
+发送媒体消息前重新读取并校验 token。确认登录后，会先在主账号凭证中保存新凭证及可选恢复
+记录（`pendingStaleAccountCleanup`，记录别名和待清理目标）再重算或发布索引；重试缺少
+`ilink_user_id` 时保留已保存的所有者和未完成目标。旧账号清理会在解绑别名之前安全移除
+其绑定的遗留别名文件。重试可以找回尚未进入索引的主账号，并继续未完成的清理。只有主账号
+已发布、旧状态已清理完毕，才移除恢复记录；降级到旧版本并在其上改写凭证文件会丢弃该可选
+字段，从而丢失未完成的恢复任务。
 
 ## 持久化状态
 
@@ -117,7 +130,7 @@ flowchart LR
 | --- | --- |
 | `openclaw-weixin/accounts.json` | 已注册的主 bot-hash 账号 ID（monitor） |
 | `openclaw-weixin/account-aliases.json` | 可选的 1:1 `别名 → hash` 映射，用于绑定和出站 |
-| `openclaw-weixin/accounts/<accountId>.json` | token、后端 URL、保存时间和关联用户 ID |
+| `openclaw-weixin/accounts/<accountId>.json` | token、后端 URL、保存时间、关联用户 ID 和可选的确认登录恢复记录 |
 | `openclaw-weixin/accounts/<accountId>.sync.json` | `getUpdates` 游标 |
 | `openclaw-weixin/accounts/<accountId>.context-tokens.json` | 该账号的收件人 context token |
 | `openclaw-weixin/replay-dedupe/<accountId>.json` | 入站 `getUpdates` 重放墓碑（保留 24 小时；较新的宿主可能将路径映射到 SQLite） |
