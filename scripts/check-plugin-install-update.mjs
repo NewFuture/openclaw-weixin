@@ -2,10 +2,13 @@ import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 const PLUGIN_ID = "openclaw-weixin";
 const COMMAND_TIMEOUT_MS = 600_000;
+const CLAWHUB_MAX_ATTEMPTS = 2;
+const CLAWHUB_SPEC = "clawhub:openclaw-wechat";
 const ISOLATED_ENVIRONMENT_VARIABLES = new Set([
   "CLAWHUB_AUTH_TOKEN",
   "CLAWHUB_CONFIG_PATH",
@@ -22,7 +25,7 @@ const ISOLATED_ENVIRONMENT_VARIABLES = new Set([
 const INSTALL_TARGETS = [
   {
     name: "ClawHub",
-    args: ["plugins", "install", "clawhub:openclaw-wechat"],
+    args: ["plugins", "install", CLAWHUB_SPEC],
   },
   {
     name: "npm",
@@ -31,6 +34,8 @@ const INSTALL_TARGETS = [
 ];
 
 export class PluginLifecycleCheckFailure extends Error {}
+
+class ClawHubTransportFailure extends PluginLifecycleCheckFailure {}
 
 function runOpenClaw(rootDirectory, args, env, label) {
   const result = spawnSync(
@@ -55,11 +60,38 @@ function runOpenClaw(rootDirectory, args, env, label) {
     throw new PluginLifecycleCheckFailure(`${label} exited with signal ${result.signal}`);
   }
   if (result.status !== 0) {
+    const transportCode = result.status === 1 ? confirmedClawHubTransportCode(result, label) : undefined;
+    if (transportCode) {
+      throw new ClawHubTransportFailure(`${label}: confirmed network failure (${transportCode})`);
+    }
     throw new PluginLifecycleCheckFailure(
       `${label} exited with status ${result.status} (${sanitizedCommandDiagnostic(result)})`,
     );
   }
   return result.stdout;
+}
+
+function confirmedClawHubTransportCode(result, label) {
+  const stdout = result.stdout
+    .split(/\r?\n/)
+    .filter((line) => line !== `Resolving ${CLAWHUB_SPEC}…`)
+    .join("\n");
+  let diagnostic = `${result.stderr}\n${stdout}`.trim();
+  if (label === "ClawHub update") {
+    const prefix = `Failed to update ${PLUGIN_ID}: `;
+    const suffix = ` (ClawHub ${CLAWHUB_SPEC}).`;
+    if (!diagnostic.startsWith(prefix) || !diagnostic.endsWith(suffix)) return undefined;
+    diagnostic = diagnostic.slice(prefix.length, -suffix.length);
+  } else if (label !== "ClawHub install") {
+    return undefined;
+  }
+
+  // Match the entire diagnostic: a transport code inside a trust error, or
+  // alongside another failure, is not sufficient evidence to waive the check.
+  const dns = /^fetch failed \| getaddrinfo (ENOTFOUND|EAI_AGAIN) clawhub\.ai \| \1$/.exec(diagnostic);
+  if (dns) return dns[1];
+  if (/^ClawHub request timed out after \d+ms(?: \| ETIMEDOUT)?$/.test(diagnostic)) return "ETIMEDOUT";
+  return undefined;
 }
 
 function sanitizedCommandDiagnostic(result) {
@@ -70,11 +102,19 @@ function sanitizedCommandDiagnostic(result) {
   if (/not installed|not tracked|not updateable/.test(output)) {
     return "missing install record";
   }
-  if (/registry|network|download|fetch|resolve|econn|etimedout|enotfound/.test(output)) {
-    return "registry request failure";
+  if (/integrity|checksum|digest mismatch/.test(output)) {
+    return "artifact integrity failure";
+  }
+  if (
+    /security policy|install policy|installpolicy|trust check|acknowledge-clawhub-risk|clawhub blocked/.test(output)
+  ) {
+    return "install policy or trust failure";
   }
   if (/incompatib|requires.*(?:openclaw|node)|unsupported.*(?:host|version)/.test(output)) {
     return "host compatibility failure";
+  }
+  if (/registry|network|download|fetch|resolve|econn|etimedout|enotfound/.test(output)) {
+    return "registry request failure";
   }
   return "unclassified command failure";
 }
@@ -150,9 +190,9 @@ export function isolatedEnvironment(stateDirectory, parentEnvironment = process.
 
 async function checkInstallUpdateForTarget(rootDirectory, hostVersion, target) {
   const stateDirectory = await mkdtemp(path.join(tmpdir(), "openclaw-weixin-install-update-"));
-  const env = isolatedEnvironment(stateDirectory);
 
   try {
+    const env = isolatedEnvironment(stateDirectory);
     const installCapabilityArgs = capabilityAcceptanceArgs(rootDirectory, "install", env);
     const updateCapabilityArgs = capabilityAcceptanceArgs(rootDirectory, "update", env);
 
@@ -166,7 +206,11 @@ async function checkInstallUpdateForTarget(rootDirectory, hostVersion, target) {
   }
 }
 
-export async function checkPluginInstallUpdate(rootDirectory = process.cwd()) {
+export async function checkPluginInstallUpdate(source, rootDirectory = process.cwd()) {
+  const target = INSTALL_TARGETS.find(({ name }) => name.toLowerCase() === source);
+  if (!target) {
+    throw new PluginLifecycleCheckFailure("expected source: npm or clawhub");
+  }
   const hostPackage = JSON.parse(
     await readFile(path.join(rootDirectory, "node_modules", "openclaw", "package.json"), "utf8"),
   );
@@ -175,8 +219,21 @@ export async function checkPluginInstallUpdate(rootDirectory = process.cwd()) {
     throw new PluginLifecycleCheckFailure(`expected OpenClaw ${expectedVersion}, found ${hostPackage.version}`);
   }
 
-  for (const target of INSTALL_TARGETS) {
-    await checkInstallUpdateForTarget(rootDirectory, hostPackage.version, target);
+  const maxAttempts = source === "clawhub" ? CLAWHUB_MAX_ATTEMPTS : 1;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await checkInstallUpdateForTarget(rootDirectory, hostPackage.version, target);
+      return;
+    } catch (error) {
+      if (!(error instanceof ClawHubTransportFailure)) throw error;
+      if (attempt === maxAttempts) {
+        console.warn(
+          `::warning title=ClawHub lifecycle check::${error.message} after ${attempt} attempts; install/update not verified.`,
+        );
+        return;
+      }
+      await delay(1_000);
+    }
   }
 }
 
@@ -190,7 +247,7 @@ export function formatCheckFailure(error) {
 const invokedPath = process.argv[1] ? pathToFileURL(path.resolve(process.argv[1])).href : undefined;
 if (import.meta.url === invokedPath) {
   try {
-    await checkPluginInstallUpdate();
+    await checkPluginInstallUpdate(process.argv[2]);
   } catch (error) {
     console.error(formatCheckFailure(error));
     process.exitCode = 1;

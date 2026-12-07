@@ -41,9 +41,9 @@ is not a separate CI target.
 and `npm run audit:all`. **Compatibility** installs the selected host without
 changing the lockfile, verifies that monthly ranges resolve to a stable version
 in the requested month, and checks exact pins by equality. It records the resolved
-version, runs install/update checks, then `npm run typecheck` and `npm run build`
-against that host before the runtime smoke. Both checks receive the exact
-resolved version.
+version, runs the npm install/update check, then `npm run typecheck` and
+`npm run build` against that host before the runtime smoke. The lifecycle and
+runtime checks receive the exact resolved version.
 
 Dependency installation uses Node.js `24.16.0` for fixed targets and the current
 24.x patch for `2026.10.x` and `beta`, before switching to the runtime listed in
@@ -52,9 +52,14 @@ jobs retain older hosts. The plugin's own Node.js `22.22.3` floor is unchanged.
 
 Both modes run `node scripts/check-host-compatibility.mjs` in a fresh process
 against the newly built plugin: real SDK imports, plugin/channel registration,
-typing callbacks, config mutation, and channel ID/alias resolution. The separate
-`node scripts/check-plugin-install-update.mjs` check exercises registry-published
-packages, not the current source checkout.
+typing callbacks, config mutation, and channel ID/alias resolution. The lifecycle
+checks (`node scripts/check-plugin-install-update.mjs npm` and
+`node scripts/check-plugin-install-update.mjs clawhub`) exercise published
+packages, not the current source checkout. ClawHub runs separately after the
+other validation steps. Only an allowlisted ClawHub DNS or request-timeout
+diagnostic triggers one retry in fresh state; if it recurs, CI warns that the
+ClawHub lifecycle was not verified. Unclassified failures, compatibility errors,
+integrity failures, and trust or policy rejections still fail CI.
 
 The `2026.10.x` and beta jobs follow the current patch of their Node.js major
 because newer hosts can raise their runtime floor. Only these jobs enable

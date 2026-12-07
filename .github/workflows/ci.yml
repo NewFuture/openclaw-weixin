@@ -170,10 +170,11 @@ jobs:
         if: startsWith(matrix.node-version, '22.')
         run: npm install --global npm@11.12.1 --no-audit --no-fund
 
-      - name: Verify plugin install and update commands
+      - name: Verify npm plugin install and update
+        id: npm_lifecycle
         env:
           OPENCLAW_EXPECTED_VERSION: ${{ steps.openclaw.outputs.installed_version || matrix.openclaw_version }}
-        run: node scripts/check-plugin-install-update.mjs
+        run: node scripts/check-plugin-install-update.mjs npm
 
       - name: Typecheck and build compatibility runtime
         if: matrix.validation == 'compatibility'
@@ -202,6 +203,12 @@ jobs:
       - name: Inspect package contents
         if: matrix.pack_check
         run: npm run pack:check
+
+      - name: Verify ClawHub plugin install and update
+        if: ${{ !cancelled() && (steps.npm_lifecycle.outcome == 'success' || steps.npm_lifecycle.outcome == 'failure') }}
+        env:
+          OPENCLAW_EXPECTED_VERSION: ${{ steps.openclaw.outputs.installed_version || matrix.openclaw_version }}
+        run: node scripts/check-plugin-install-update.mjs clawhub
 
   gate:
     name: Gate
