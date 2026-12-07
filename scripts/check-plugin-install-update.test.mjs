@@ -127,6 +127,7 @@ describe("per-registry plugin lifecycle check", () => {
   it.each([
     ["install", dnsFailure],
     ["update", updateDnsFailure],
+    ["install", "fetch failed | getaddrinfo ENOTFOUND clawhub.ai"],
     ["install", dnsFailure.replaceAll("ENOTFOUND", "EAI_AGAIN")],
     ["install", "ClawHub request timed out after 30000ms"],
   ])("retries confirmed ClawHub %s transport failure with fresh state", async (phase, diagnostic) => {
@@ -160,6 +161,7 @@ describe("per-registry plugin lifecycle check", () => {
     ["clawhub", "ClawHub refused to proceed", ""],
     ["clawhub", "fetch failed", ""],
     ["clawhub", "ClawHub /api/v1/packages/openclaw-wechat failed (403): denied", ""],
+    ["clawhub", "fetch failed | getaddrinfo ENOTFOUND clawhub.ai | EAI_AGAIN", ""],
     ["clawhub", "fetch failed | getaddrinfo ENOTFOUND registry.npmjs.org | ENOTFOUND", ""],
     ["clawhub", "ClawHub download rejected: archive integrity mismatch", ""],
     ["clawhub", "Plugin requires OpenClaw >=2026.8.0", ""],

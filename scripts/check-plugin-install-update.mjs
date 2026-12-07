@@ -88,7 +88,7 @@ function confirmedClawHubTransportCode(result, label) {
 
   // Match the entire diagnostic: a transport code inside a trust error, or
   // alongside another failure, is not sufficient evidence to waive the check.
-  const dns = /^fetch failed \| getaddrinfo (ENOTFOUND|EAI_AGAIN) clawhub\.ai \| \1$/.exec(diagnostic);
+  const dns = /^fetch failed \| getaddrinfo (ENOTFOUND|EAI_AGAIN) clawhub\.ai(?: \| \1)?$/.exec(diagnostic);
   if (dns) return dns[1];
   if (/^ClawHub request timed out after \d+ms(?: \| ETIMEDOUT)?$/.test(diagnostic)) return "ETIMEDOUT";
   return undefined;
