@@ -2,13 +2,11 @@ import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 const PLUGIN_ID = "openclaw-weixin";
 const COMMAND_TIMEOUT_MS = 600_000;
-const CLAWHUB_MAX_ATTEMPTS = 2;
-const CLAWHUB_SPEC = "clawhub:openclaw-wechat";
+const CLAWHUB_RISK_ACKNOWLEDGEMENT_ARG = "--acknowledge-clawhub-risk";
 const ISOLATED_ENVIRONMENT_VARIABLES = new Set([
   "CLAWHUB_AUTH_TOKEN",
   "CLAWHUB_CONFIG_PATH",
@@ -25,7 +23,7 @@ const ISOLATED_ENVIRONMENT_VARIABLES = new Set([
 const INSTALL_TARGETS = [
   {
     name: "ClawHub",
-    args: ["plugins", "install", CLAWHUB_SPEC],
+    args: ["plugins", "install", "clawhub:openclaw-wechat"],
   },
   {
     name: "npm",
@@ -34,8 +32,6 @@ const INSTALL_TARGETS = [
 ];
 
 export class PluginLifecycleCheckFailure extends Error {}
-
-class ClawHubTransportFailure extends PluginLifecycleCheckFailure {}
 
 function runOpenClaw(rootDirectory, args, env, label) {
   const result = spawnSync(
@@ -60,38 +56,11 @@ function runOpenClaw(rootDirectory, args, env, label) {
     throw new PluginLifecycleCheckFailure(`${label} exited with signal ${result.signal}`);
   }
   if (result.status !== 0) {
-    const transportCode = result.status === 1 ? confirmedClawHubTransportCode(result, label) : undefined;
-    if (transportCode) {
-      throw new ClawHubTransportFailure(`${label}: confirmed network failure (${transportCode})`);
-    }
     throw new PluginLifecycleCheckFailure(
       `${label} exited with status ${result.status} (${sanitizedCommandDiagnostic(result)})`,
     );
   }
   return result.stdout;
-}
-
-function confirmedClawHubTransportCode(result, label) {
-  const stdout = result.stdout
-    .split(/\r?\n/)
-    .filter((line) => line !== `Resolving ${CLAWHUB_SPEC}…`)
-    .join("\n");
-  let diagnostic = `${result.stderr}\n${stdout}`.trim();
-  if (label === "ClawHub update") {
-    const prefix = `Failed to update ${PLUGIN_ID}: `;
-    const suffix = ` (ClawHub ${CLAWHUB_SPEC}).`;
-    if (!diagnostic.startsWith(prefix) || !diagnostic.endsWith(suffix)) return undefined;
-    diagnostic = diagnostic.slice(prefix.length, -suffix.length);
-  } else if (label !== "ClawHub install") {
-    return undefined;
-  }
-
-  // Match the entire diagnostic: a transport code inside a trust error, or
-  // alongside another failure, is not sufficient evidence to waive the check.
-  const dns = /^fetch failed \| getaddrinfo (ENOTFOUND|EAI_AGAIN) clawhub\.ai(?: \| \1)?$/.exec(diagnostic);
-  if (dns) return dns[1];
-  if (/^ClawHub request timed out after \d+ms(?: \| ETIMEDOUT)?$/.test(diagnostic)) return "ETIMEDOUT";
-  return undefined;
 }
 
 function sanitizedCommandDiagnostic(result) {
@@ -104,6 +73,9 @@ function sanitizedCommandDiagnostic(result) {
   }
   if (/integrity|checksum|digest mismatch/.test(output)) {
     return "artifact integrity failure";
+  }
+  if (output.includes(`cancelled; rerun with ${CLAWHUB_RISK_ACKNOWLEDGEMENT_ARG}`)) {
+    return "ClawHub risk acknowledgement required";
   }
   if (
     /security policy|install policy|installpolicy|trust check|acknowledge-clawhub-risk|clawhub blocked/.test(output)
@@ -119,9 +91,13 @@ function sanitizedCommandDiagnostic(result) {
   return "unclassified command failure";
 }
 
-function capabilityAcceptanceArgs(rootDirectory, command, env) {
+function commandAcceptanceArgs(rootDirectory, command, env, target) {
   const help = runOpenClaw(rootDirectory, ["plugins", command, "--help"], env, `${command} command help`);
-  return help.includes("--accept-capabilities") ? ["--accept-capabilities"] : [];
+  const args = help.includes("--accept-capabilities") ? ["--accept-capabilities"] : [];
+  if (target.name === "ClawHub" && help.includes(CLAWHUB_RISK_ACKNOWLEDGEMENT_ARG)) {
+    args.push(CLAWHUB_RISK_ACKNOWLEDGEMENT_ARG);
+  }
+  return args;
 }
 
 function findPluginRecord(value) {
@@ -193,12 +169,12 @@ async function checkInstallUpdateForTarget(rootDirectory, hostVersion, target) {
 
   try {
     const env = isolatedEnvironment(stateDirectory);
-    const installCapabilityArgs = capabilityAcceptanceArgs(rootDirectory, "install", env);
-    const updateCapabilityArgs = capabilityAcceptanceArgs(rootDirectory, "update", env);
+    const installArgs = commandAcceptanceArgs(rootDirectory, "install", env, target);
+    const updateArgs = commandAcceptanceArgs(rootDirectory, "update", env, target);
 
-    runOpenClaw(rootDirectory, [...target.args, ...installCapabilityArgs], env, `${target.name} install`);
+    runOpenClaw(rootDirectory, [...target.args, ...installArgs], env, `${target.name} install`);
     assertPluginInstalled(rootDirectory, env, `${target.name} install`);
-    runOpenClaw(rootDirectory, ["plugins", "update", PLUGIN_ID, ...updateCapabilityArgs], env, `${target.name} update`);
+    runOpenClaw(rootDirectory, ["plugins", "update", PLUGIN_ID, ...updateArgs], env, `${target.name} update`);
     assertPluginInstalled(rootDirectory, env, `${target.name} update`);
     console.log(`Validated ${target.name} install and update with OpenClaw ${hostVersion}`);
   } finally {
@@ -219,22 +195,7 @@ export async function checkPluginInstallUpdate(source, rootDirectory = process.c
     throw new PluginLifecycleCheckFailure(`expected OpenClaw ${expectedVersion}, found ${hostPackage.version}`);
   }
 
-  const maxAttempts = source === "clawhub" ? CLAWHUB_MAX_ATTEMPTS : 1;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      await checkInstallUpdateForTarget(rootDirectory, hostPackage.version, target);
-      return;
-    } catch (error) {
-      if (!(error instanceof ClawHubTransportFailure)) throw error;
-      if (attempt === maxAttempts) {
-        console.warn(
-          `::warning title=ClawHub lifecycle check::${error.message} after ${attempt} attempts; install/update not verified.`,
-        );
-        return;
-      }
-      await delay(1_000);
-    }
-  }
+  await checkInstallUpdateForTarget(rootDirectory, hostPackage.version, target);
 }
 
 export function formatCheckFailure(error) {

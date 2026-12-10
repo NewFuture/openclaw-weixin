@@ -56,10 +56,10 @@ typing callbacks, config mutation, and channel ID/alias resolution. The lifecycl
 checks (`node scripts/check-plugin-install-update.mjs npm` and
 `node scripts/check-plugin-install-update.mjs clawhub`) exercise published
 packages, not the current source checkout. ClawHub runs separately after the
-other validation steps. Only an allowlisted ClawHub DNS or request-timeout
-diagnostic triggers one retry in fresh state; if it recurs, CI warns that the
-ClawHub lifecycle was not verified. Unclassified failures, compatibility errors,
-integrity failures, and trust or policy rejections still fail CI.
+other validation steps. For this repository's published ClawHub package, CI uses
+`--acknowledge-clawhub-risk` to acknowledge older hosts' risk warnings in
+non-interactive runs, only when the respective install or update command
+advertises it. A failed install or update still fails CI.
 
 The `2026.10.x` and beta jobs follow the current patch of their Node.js major
 because newer hosts can raise their runtime floor. Only these jobs enable

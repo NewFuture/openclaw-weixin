@@ -44,10 +44,9 @@ Node.js 24.16.0 环境，以及当前 Node.js 26 运行时。
 `node scripts/check-host-compatibility.mjs`，覆盖真实 SDK 导入、插件/channel 注册、
 typing 回调、配置变更以及渠道 ID/别名解析。`node scripts/check-plugin-install-update.mjs npm`
 和 `node scripts/check-plugin-install-update.mjs clawhub` 分别验证已发布的包，而非当前源码。
-ClawHub 检查在其他验证步骤之后单独运行。仅当诊断明确符合允许列表中的 ClawHub DNS
-错误或请求超时时，才用全新临时状态重试一次；如果再次遇到此类故障，CI 会告警说明
-ClawHub 安装/更新未得到验证。未分类错误、兼容性错误、完整性错误及信任或安全策略拒绝
-仍会使 CI 失败。
+ClawHub 检查在其他验证步骤之后单独运行。对于本仓库已发布的 ClawHub 包，仅当对应的
+安装或更新命令声明支持 `--acknowledge-clawhub-risk` 时，CI 才用该参数在非交互环境中
+确认旧宿主的风险提示。安装或更新失败仍会使 CI 失败。
 
 `2026.10.x` 和 beta 作业跟随对应 Node.js 主版本的当前补丁，以适应新宿主提高运行时下限；
 仅这些作业启用 `setup-node` 的 `check-latest` 查询，避免复用 runner 缓存中的旧补丁。
