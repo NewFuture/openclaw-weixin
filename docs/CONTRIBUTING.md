@@ -158,6 +158,11 @@ dependency are omitted:
 npm run audit:deps
 ```
 
+CI also runs `npm run audit:all` on the full lockfile. Findings confined to
+OpenClaw's npm bundle, including npm and OpenClaw audit entries caused solely
+by those findings, are reported separately. Direct advisories on either
+package and findings outside that bundle still fail the check.
+
 Apply repository formatting with:
 
 ```shell

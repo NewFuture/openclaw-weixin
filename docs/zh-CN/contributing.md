@@ -127,6 +127,10 @@ npm run check
 npm run audit:deps
 ```
 
+CI 还会通过 `npm run audit:all` 审计完整锁文件。仅存在于 OpenClaw 随附 npm 包内的
+问题会单独报告，包括完全由这些问题引起的 npm 和 OpenClaw 间接告警。两者各自的直接
+漏洞和随附 npm 包之外的审计问题仍会使检查失败。
+
 使用以下命令应用仓库格式：
 
 ```shell
