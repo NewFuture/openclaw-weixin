@@ -372,7 +372,8 @@ describe("weixinPlugin outbound account resolution", () => {
       const send = kind === "text" ? requireSendText() : requireSendMedia();
       const result = await send({ cfg, to: recipient, text: "caption", mediaUrl, accountId: "leader" });
 
-      expect(mocks.resolveAccount).toHaveBeenCalledExactlyOnceWith(cfg, "leader", { outbound: true });
+      expect(mocks.resolveAccount).toHaveBeenCalledWith(cfg, "leader", { outbound: true });
+      expect(mocks.resolveAccount).toHaveBeenCalledTimes(mediaUrl?.startsWith("https://") ? 2 : 1);
       expect(mocks.assertSessionActive).toHaveBeenCalledWith("primary-test");
       expect(mocks.getContextToken).toHaveBeenCalledWith("primary-test", recipient);
       expect(hasMedia ? mocks.sendMedia : mocks.sendMessage).toHaveBeenCalledWith(
@@ -453,6 +454,15 @@ describe("weixinPlugin outbound account resolution", () => {
     mocks.getContextToken.mockReturnValue("context-token-after-upload");
     const call = mocks.sendMedia.mock.calls[0]?.[0] as { resolveContextToken?: () => string | undefined };
     expect(call.resolveContextToken?.()).toBe("context-token-after-upload");
+
+    // Rejects when credentials rotate or session pauses before the post-upload send.
+    mocks.resolveAccount.mockReturnValueOnce(makeAccount("account-a", { token: "token-rotated" }));
+    expect(() => call.resolveContextToken?.()).toThrow("account state changed");
+
+    mocks.assertSessionActive.mockImplementationOnce(() => {
+      throw new Error("synthetic paused session");
+    });
+    expect(() => call.resolveContextToken?.()).toThrow("synthetic paused session");
   });
 
   it("rejects before upload if the context token disappears during a remote media download", async () => {

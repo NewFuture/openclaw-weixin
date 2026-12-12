@@ -316,6 +316,64 @@ describe("sendImageMessageWeixin", () => {
       }),
     ).rejects.toThrow("cdn fail");
   });
+
+  it.each([
+    {
+      label: "image",
+      send: (resolveContextToken: () => string | undefined) =>
+        sendImageMessageWeixin({
+          to: "user1",
+          text: "caption",
+          uploaded: makeUploadedFileInfo(),
+          opts: { baseUrl: "https://api.com", contextToken: "ctx-initial" },
+          resolveContextToken,
+        }),
+    },
+    {
+      label: "video",
+      send: (resolveContextToken: () => string | undefined) =>
+        sendVideoMessageWeixin({
+          to: "user1",
+          text: "caption",
+          uploaded: makeUploadedFileInfo(),
+          opts: { baseUrl: "https://api.com", contextToken: "ctx-initial" },
+          resolveContextToken,
+        }),
+    },
+    {
+      label: "file",
+      send: (resolveContextToken: () => string | undefined) =>
+        sendFileMessageWeixin({
+          to: "user1",
+          text: "caption",
+          fileName: "doc.pdf",
+          uploaded: makeUploadedFileInfo(),
+          opts: { baseUrl: "https://api.com", contextToken: "ctx-initial" },
+          resolveContextToken,
+        }),
+    },
+  ])("re-validates contextToken between caption and $label attachment requests", async ({ send }) => {
+    let token: string | undefined = "ctx-caption";
+    mockSendMessageApi
+      .mockImplementationOnce(async () => {
+        token = "ctx-attachment";
+      })
+      .mockResolvedValueOnce(undefined);
+
+    await send(() => token);
+    expect(mockSendMessageApi).toHaveBeenCalledTimes(2);
+    expect(mockSendMessageApi.mock.calls[0][0].body.msg.context_token).toBe("ctx-caption");
+    expect(mockSendMessageApi.mock.calls[1][0].body.msg.context_token).toBe("ctx-attachment");
+
+    mockSendMessageApi.mockClear();
+    token = "ctx-caption";
+    mockSendMessageApi.mockImplementationOnce(async () => {
+      token = undefined;
+    });
+
+    await expect(send(() => token)).rejects.toThrow(/contextToken missing/);
+    expect(mockSendMessageApi).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("sendVideoMessageWeixin", () => {

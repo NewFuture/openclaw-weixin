@@ -127,8 +127,9 @@ describe("sendWeixinMediaFile", () => {
       upload: mockUploadFileAttachmentToWeixin,
       send: mockSendFileMessageWeixin,
     },
-  ])("re-reads and validates contextToken after $label upload before sending", async ({ filePath, upload, send }) => {
+  ])("forwards resolveContextToken to $label sender after upload completes", async ({ filePath, upload, send }) => {
     let currentToken: string | undefined = "ctx-initial";
+    const resolveContextToken = () => currentToken;
     upload.mockImplementationOnce(async () => {
       currentToken = "ctx-refreshed";
       return fakeUploaded;
@@ -138,27 +139,15 @@ describe("sendWeixinMediaFile", () => {
     await sendWeixinMediaFile({
       ...baseParams,
       filePath,
-      resolveContextToken: () => currentToken,
+      resolveContextToken,
     });
     expect(send).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        opts: expect.objectContaining({ contextToken: "ctx-refreshed" }),
+        opts: baseParams.opts,
+        resolveContextToken,
       }),
     );
-
-    send.mockClear();
-    upload.mockImplementationOnce(async () => {
-      currentToken = undefined;
-      return fakeUploaded;
-    });
-
-    await expect(
-      sendWeixinMediaFile({
-        ...baseParams,
-        filePath,
-        resolveContextToken: () => currentToken,
-      }),
-    ).rejects.toThrow("contextToken missing");
-    expect(send).not.toHaveBeenCalled();
+    const forwarded = send.mock.calls[0]?.[0] as { resolveContextToken?: () => string | undefined };
+    expect(forwarded.resolveContextToken?.()).toBe("ctx-refreshed");
   });
 });

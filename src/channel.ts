@@ -213,6 +213,26 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
           aLog.error("sendMedia: contextToken missing");
           throw new Error("weixin: contextToken missing; ask the recipient to message the bot before sending media");
         }
+        const revalidateOutboundSend = (): string => {
+          const current = resolveWeixinAccount(ctx.cfg, ctx.accountId ?? storageAccountId, { outbound: true });
+          assertSessionActive(storageAccountId);
+          if (
+            current.primaryId !== storageAccountId ||
+            !current.configured ||
+            current.token !== account.token ||
+            current.baseUrl !== account.baseUrl ||
+            (!ctx.accountId && !current.enabled)
+          ) {
+            aLog.error("sendMedia: account state changed before send");
+            throw new Error("weixin: account state changed before sending media");
+          }
+          const freshToken = getContextToken(storageAccountId, ctx.to);
+          if (!freshToken) {
+            aLog.error("sendMedia: contextToken missing before send");
+            throw new Error("weixin: contextToken missing; ask the recipient to message the bot before sending media");
+          }
+          return freshToken;
+        };
         let filePath: string;
         if (isLocalFilePath(mediaUrl)) {
           filePath = resolveLocalPath(mediaUrl);
@@ -221,11 +241,7 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
           aLog.debug("sendMedia: downloading remote media");
           filePath = await downloadRemoteImageToTemp(mediaUrl, MEDIA_OUTBOUND_TEMP_DIR);
           aLog.debug("sendMedia: remote media downloaded");
-          contextToken = getContextToken(storageAccountId, ctx.to);
-          if (!contextToken) {
-            aLog.error("sendMedia: contextToken missing after remote download");
-            throw new Error("weixin: contextToken missing; ask the recipient to message the bot before sending media");
-          }
+          contextToken = revalidateOutboundSend();
         }
         const result = await sendWeixinMediaFile({
           filePath,
@@ -233,7 +249,7 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
           text,
           opts: { baseUrl: account.baseUrl, token: account.token, contextToken },
           cdnBaseUrl: account.cdnBaseUrl,
-          resolveContextToken: () => getContextToken(storageAccountId, ctx.to),
+          resolveContextToken: revalidateOutboundSend,
         });
         return { channel: "openclaw-weixin", messageId: result.messageId };
       }

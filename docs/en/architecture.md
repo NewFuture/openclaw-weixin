@@ -118,7 +118,8 @@ and independent debug sends retain local hooks; the legacy identity
 existing client message IDs and never re-enters another hook-owning send path.
 
 Outbound token lookup uses the primary account's cache first and reads that
-account's persisted tokens on a miss, even if the gateway has not started.
+account's persisted tokens on a miss (falling back to a legacy raw-ID snapshot
+on `ENOENT`), even if the gateway has not started.
 On-demand reads do not populate the gateway cache, so later sends see refreshed
 snapshots. Automatic selection considers only enabled accounts. With multiple
 enabled accounts, exactly one must match and every candidate must be checked.
@@ -134,13 +135,16 @@ removal. Explicit outbound sends require a registered primary (directly or via
 alias) and reject primaries targeted by a pending cleanup plan while allowing
 unrelated accounts. The shared legacy bot token is only used for a single
 registered primary. Media sends require a recipient token before downloading or
-uploading, and re-read and validate it immediately before sending the media
-message after download and CDN upload complete. A confirmed login records its
+uploading, and re-verify primary admission, session state, unchanged
+credentials, and the recipient token after remote download, after CDN upload,
+and before each caption or attachment request. A confirmed login records its
 alias and stale-account targets in the primary credential file
 (`pendingStaleAccountCleanup`) before reading shared state to replan or
 publishing the index, preserving a saved owner and unfinished targets when a
-retry omits `ilink_user_id`. Stale cleanup safely removes retained files of
-bound aliases before unbinding them. A subsequent login can recover the primary
+retry omits `ilink_user_id` and keeping targets until alias validation and
+binding succeed. Stale cleanup carries forward unfinished targets recorded on a
+stale primary before deleting it, and safely removes retained files of bound
+aliases before unbinding them. A subsequent login can recover the primary
 even if it is not indexed yet, and replay partial cleanup without guessing
 between pending accounts. The optional recovery record is cleared only after
 publishing the primary and removing the stale state; older credential writers

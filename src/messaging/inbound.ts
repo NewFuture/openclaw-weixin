@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { MessageItem, WeixinMessage } from "../api/types.js";
 import { MessageItemType } from "../api/types.js";
+import { deriveRawAccountId } from "../auth/accounts.js";
 import { writeJsonFileAtomic } from "../storage/atomic-json.js";
 import { resolveStateDir } from "../storage/state-dir.js";
 import { logger } from "../util/logger.js";
@@ -94,8 +95,18 @@ function readContextTokens(accountId: string): { tokens: Map<string, string>; in
   try {
     raw = fs.readFileSync(resolveContextTokenFilePath(accountId), "utf-8");
   } catch (err) {
-    if (isMissingContextTokenFile(err)) return snapshot;
-    throw err;
+    if (!isMissingContextTokenFile(err)) throw err;
+    const rawId = deriveRawAccountId(accountId);
+    if (!rawId) return snapshot;
+    if (failedContextTokenClears.has(rawId)) {
+      throw new Error("legacy context token snapshot could not be cleared");
+    }
+    try {
+      raw = fs.readFileSync(resolveContextTokenFilePath(rawId), "utf-8");
+    } catch (compatErr) {
+      if (isMissingContextTokenFile(compatErr)) return snapshot;
+      throw compatErr;
+    }
   }
   const tokens: unknown = JSON.parse(raw);
   if (!tokens || typeof tokens !== "object" || Array.isArray(tokens)) {
@@ -113,26 +124,30 @@ function readContextTokens(accountId: string): { tokens: Map<string, string>; in
 
 /** Remove all context tokens for a given account (memory + disk). */
 export function clearContextTokensForAccount(accountId: string): void {
-  const prefix = `${accountId}:`;
+  const rawId = deriveRawAccountId(accountId);
+  const prefixes = rawId ? [`${accountId}:`, `${rawId}:`] : [`${accountId}:`];
   for (const k of [...contextTokenStore.keys()]) {
-    if (k.startsWith(prefix)) {
+    if (prefixes.some((prefix) => k.startsWith(prefix))) {
       contextTokenStore.delete(k);
     }
   }
   unpersistedContextTokenKeys.delete(accountId);
-  const filePath = resolveContextTokenFilePath(accountId);
-  try {
-    fs.unlinkSync(filePath);
-  } catch (err) {
-    if (!isMissingContextTokenFile(err)) {
-      failedContextTokenClears.add(accountId);
-      logger.warn(
-        `clearContextTokensForAccount: failed to remove account-scoped state: ${formatContextTokenStoreError(err)}`,
-      );
-      throw new Error("weixin: could not clear stored context tokens for a stale account");
+  if (rawId) unpersistedContextTokenKeys.delete(rawId);
+  for (const id of rawId ? [accountId, rawId] : [accountId]) {
+    try {
+      fs.unlinkSync(resolveContextTokenFilePath(id));
+    } catch (err) {
+      if (!isMissingContextTokenFile(err)) {
+        failedContextTokenClears.add(accountId);
+        if (rawId) failedContextTokenClears.add(rawId);
+        logger.warn(
+          `clearContextTokensForAccount: failed to remove account-scoped state: ${formatContextTokenStoreError(err)}`,
+        );
+        throw new Error("weixin: could not clear stored context tokens for a stale account");
+      }
     }
+    failedContextTokenClears.delete(id);
   }
-  failedContextTokenClears.delete(accountId);
   logger.info("clearContextTokensForAccount: cleared account-scoped tokens");
 }
 
