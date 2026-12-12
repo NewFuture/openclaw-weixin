@@ -39,8 +39,10 @@ is not a separate CI target.
 
 **Full** runs `npm run check`; the Ubuntu job also runs `npm run pack:check`
 and `npm run audit:all`. **Compatibility** resolves the registry target to an exact
-version before installing it without changing the lockfile. The installed version
-must match the resolved version. CI runs the npm install/update check, then
+version before installing it without changing the lockfile. Monthly targets
+prefer the highest non-deprecated patch, falling back to the highest patch if
+all matches are deprecated. The installed version must match the resolved
+version. CI runs the npm install/update check, then
 `npm run typecheck` and `npm run build` against that host before the runtime
 smoke. The lifecycle and runtime checks receive the exact resolved version.
 The development SDK's `minimatch` security override applies only to the pinned

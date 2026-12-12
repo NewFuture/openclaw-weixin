@@ -76,19 +76,36 @@ describe("assertHostVersionSpec", () => {
 
 describe("selectHostVersion", () => {
   it("selects the highest numeric stable patch before installing an overlapping monthly range", () => {
-    expect(selectHostVersion("2026.10.x", ["2026.10.5", "2026.10.35", "2026.10.9"])).toBe("2026.10.35");
+    const releases = ["2026.10.5", "2026.10.35", "2026.10.9"].map((version) => ({ version }));
+    expect(selectHostVersion("2026.10.x", releases)).toBe("2026.10.35");
+  });
+
+  it("prefers the highest non-deprecated patch over a newer deprecated patch", () => {
+    const releases = [
+      { version: "2026.10.35", deprecated: "superseded" },
+      { version: "2026.10.9" },
+      { version: "2026.10.10" },
+    ];
+    expect(selectHostVersion("2026.10.x", releases)).toBe("2026.10.10");
+  });
+
+  it("uses the highest patch if all matches are deprecated", () => {
+    const releases = ["2026.10.5", "2026.10.35"].map((version) => ({ version, deprecated: "superseded" }));
+    expect(selectHostVersion("2026.10.x", releases)).toBe("2026.10.35");
   });
 
   it("uses the exact version supplied by the beta tag", () => {
-    expect(selectHostVersion("beta", "2026.12.12-beta.1")).toBe("2026.12.12-beta.1");
+    const release = { version: "2026.12.12-beta.1", deprecated: "superseded" };
+    expect(selectHostVersion("beta", release)).toBe("2026.12.12-beta.1");
   });
 
   it.each([
     ["2026.10.x", []],
-    ["2026.10.x", ["2026.10.35", "2026.11.1"]],
-    ["2026.10.x", "2026.10.35-beta.1"],
-    ["beta", "latest"],
-    ["beta", ["2026.12.11", "2026.12.12-beta.1"]],
+    ["2026.10.x", [{ version: "2026.10.35" }, { version: "2026.11.1" }]],
+    ["2026.10.x", { version: "2026.10.35-beta.1" }],
+    ["2026.10.x", { version: "2026.10.35", deprecated: true }],
+    ["beta", { version: "latest" }],
+    ["beta", [{ version: "2026.12.11" }, { version: "2026.12.12-beta.1" }]],
   ])("rejects invalid npm version output for %s (%j)", (spec, versions) => {
     expect(() => selectHostVersion(spec, versions)).toThrow();
   });

@@ -29,19 +29,27 @@ export function assertHostVersionSpec(spec, installedVersion) {
 }
 
 export function selectHostVersion(spec, response) {
-  const versions = Array.isArray(response) ? response : [response];
-  if (versions.length === 0 || (!spec.endsWith(".x") && versions.length !== 1)) {
+  const releases = Array.isArray(response) ? response : [response];
+  const monthly = spec.endsWith(".x");
+  if (releases.length === 0 || (!monthly && releases.length !== 1)) {
     throw new Error("npm did not return the expected number of OpenClaw versions");
   }
-  for (const version of versions) {
+  for (const release of releases) {
+    const version = release?.version;
     if (typeof version !== "string" || !/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(version)) {
       throw new Error("npm did not return an exact OpenClaw version");
     }
+    if (release.deprecated !== undefined && typeof release.deprecated !== "string") {
+      throw new Error("npm did not return valid OpenClaw deprecation metadata");
+    }
     assertHostVersionSpec(spec, version);
   }
-  return versions.reduce((latest, version) =>
-    Number(version.split(".")[2]) > Number(latest.split(".")[2]) ? version : latest,
-  );
+  if (!monthly) return releases[0].version;
+
+  const active = releases.filter(({ deprecated }) => !deprecated);
+  return (active.length ? active : releases)
+    .map(({ version }) => version)
+    .reduce((latest, version) => (Number(version.split(".")[2]) > Number(latest.split(".")[2]) ? version : latest));
 }
 
 export function hostSupportsChannelAliases(hostVersion) {

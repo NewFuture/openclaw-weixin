@@ -148,8 +148,9 @@ jobs:
           OPENCLAW_SPEC: ${{ matrix.openclaw_version }}
         run: |
           set -euo pipefail
+          # Including name keeps npm view's JSON entries as objects even without deprecation metadata.
           resolved_version="$(
-            npm view "openclaw@${OPENCLAW_SPEC}" version --json |
+            npm view "openclaw@${OPENCLAW_SPEC}" name version deprecated --json |
               node --input-type=module -e '
                 import { readFileSync } from "node:fs";
                 import { selectHostVersion } from "./scripts/check-host-compatibility.mjs";

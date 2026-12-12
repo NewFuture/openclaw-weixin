@@ -120,7 +120,7 @@ describe("OpenClaw CI compatibility matrix", () => {
       steps.indexOf("      - name: Verify npm plugin install and update\n"),
     );
 
-    expect(install).toContain(`npm view "openclaw@\${OPENCLAW_SPEC}" version --json`);
+    expect(install).toContain(`npm view "openclaw@\${OPENCLAW_SPEC}" name version deprecated --json`);
     expect(install).toContain("selectHostVersion(process.env.OPENCLAW_SPEC,");
     expect(install).toContain(`"openclaw@\${resolved_version}"`);
     expect(install).toContain('[[ "$installed_version" != "$resolved_version" ]]');
