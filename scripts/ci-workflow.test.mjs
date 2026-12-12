@@ -52,6 +52,15 @@ describe("OpenClaw CI compatibility matrix", () => {
     expect(validateJob).not.toContain("continue-on-error:");
   });
 
+  it("keeps development SDK dependency overrides off the other compatibility hosts", () => {
+    const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    const hostOverrides = Object.keys(packageJson.overrides).filter(
+      (name) => name === "openclaw" || name.startsWith("openclaw@"),
+    );
+
+    expect(hostOverrides).toEqual([`openclaw@${packageJson.devDependencies.openclaw}`]);
+  });
+
   it("installs the SDK on a supported Node.js before switching to the compatibility runtime", () => {
     const dependencySetupIndex = steps.indexOf("      - name: Set up dependency Node.js\n");
     const installIndex = steps.indexOf("      - name: Install dependencies\n");

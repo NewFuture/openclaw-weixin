@@ -43,7 +43,9 @@ changing the lockfile, verifies that monthly ranges resolve to a stable version
 in the requested month, and checks exact pins by equality. It records the resolved
 version, runs the npm install/update check, then `npm run typecheck` and
 `npm run build` against that host before the runtime smoke. The lifecycle and
-runtime checks receive the exact resolved version.
+runtime checks receive the exact resolved version. Development SDK dependency
+overrides apply only to the pinned host version, so other hosts use their own
+dependency constraints.
 
 Dependency installation uses Node.js `24.16.0` for fixed targets and the current
 24.x patch for `2026.10.x` and `beta`, before switching to the runtime listed in
