@@ -31,10 +31,11 @@ Node.js 24.16.0 环境，以及当前 Node.js 26 运行时。
 | `beta`（浮动 npm dist-tag） | `24`（当前补丁版） | Ubuntu | 兼容性 |
 
 **完整验证**运行 `npm run check`，Ubuntu 作业还运行 `npm run pack:check` 和
-`npm run audit:all`。**兼容性验证**在不修改锁文件的前提下安装目标宿主，断言月份范围
-解析为同月份的稳定版本，对精确固定目标仍检查版本相等。记录实际解析版本，先运行
-安装/更新检查，再用该宿主执行 `npm run typecheck` 和 `npm run build`，最后运行 smoke；
-两种检查都接收实际解析的精确版本。
+`npm run audit:all`。**兼容性验证**先从仓库解析目标的精确版本，再安装宿主，不修改锁
+文件，并确认安装版本与解析结果一致。CI 先运行 npm
+安装/更新检查，再用该宿主执行 `npm run typecheck` 和 `npm run build`，最后运行冒烟测试；
+安装/更新与运行时检查都接收实际解析的精确版本。开发 SDK 的依赖覆盖仅适用于固定的宿主
+版本，其他宿主仍使用自身声明的依赖约束。
 
 固定目标使用 Node.js `24.16.0` 安装依赖，`2026.10.x` 和 `beta` 使用 24.x 当前补丁版，
 随后再切换到矩阵列出的运行时。浮动目标可能提高运行时下限，旧 Node.js 作业因此保留
@@ -42,8 +43,11 @@ Node.js 24.16.0 环境，以及当前 Node.js 26 运行时。
 
 两种方式都会在全新进程中对刚构建的插件运行
 `node scripts/check-host-compatibility.mjs`，覆盖真实 SDK 导入、插件/channel 注册、
-typing 回调、配置变更以及渠道 ID/别名解析。独立的
-`node scripts/check-plugin-install-update.mjs` 验证的是仓库已发布的包，而非当前源码。
+typing 回调、配置变更以及渠道 ID/别名解析。`node scripts/check-plugin-install-update.mjs npm`
+和 `node scripts/check-plugin-install-update.mjs clawhub` 分别验证已发布的包，而非当前源码。
+ClawHub 检查在其他验证步骤之后单独运行。对于本仓库已发布的 ClawHub 包，仅当对应的
+安装或更新命令声明支持 `--acknowledge-clawhub-risk` 时，CI 才用该参数在非交互环境中
+确认旧宿主的风险提示。安装或更新失败仍会使 CI 失败。
 
 `2026.10.x` 和 beta 作业跟随对应 Node.js 主版本的当前补丁，以适应新宿主提高运行时下限；
 仅这些作业启用 `setup-node` 的 `check-latest` 查询，避免复用 runner 缓存中的旧补丁。
@@ -123,6 +127,10 @@ npm run check
 ```shell
 npm run audit:deps
 ```
+
+CI 还会通过 `npm run audit:all` 审计完整锁文件。仅存在于 OpenClaw 随附 npm 包内的
+问题会单独报告，包括完全由这些问题引起的 npm 和 OpenClaw 间接告警。两者各自的直接
+漏洞和随附 npm 包之外的审计问题仍会使检查失败。
 
 使用以下命令应用仓库格式：
 

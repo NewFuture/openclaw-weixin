@@ -9,6 +9,7 @@ import {
   assertHostVersionSpec,
   assertReloadConfigPreserved,
   hostSupportsChannelAliases,
+  selectHostVersion,
   stageCliPluginRoot,
 } from "./check-host-compatibility.mjs";
 
@@ -70,6 +71,26 @@ describe("assertHostVersionSpec", () => {
     expect(() => assertHostVersionSpec(spec, installedVersion)).toThrow(
       `expected OpenClaw ${spec}, found ${installedVersion}`,
     );
+  });
+});
+
+describe("selectHostVersion", () => {
+  it("selects the highest numeric stable patch before installing an overlapping monthly range", () => {
+    expect(selectHostVersion("2026.10.x", ["2026.10.5", "2026.10.35", "2026.10.9"])).toBe("2026.10.35");
+  });
+
+  it("uses the exact version supplied by the beta tag", () => {
+    expect(selectHostVersion("beta", "2026.12.12-beta.1")).toBe("2026.12.12-beta.1");
+  });
+
+  it.each([
+    ["2026.10.x", []],
+    ["2026.10.x", ["2026.10.35", "2026.11.1"]],
+    ["2026.10.x", "2026.10.35-beta.1"],
+    ["beta", "latest"],
+    ["beta", ["2026.12.11", "2026.12.12-beta.1"]],
+  ])("rejects invalid npm version output for %s (%j)", (spec, versions) => {
+    expect(() => selectHostVersion(spec, versions)).toThrow();
   });
 });
 

@@ -2,6 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import { assertAuditReport, blockingAuditFindings, npmAuditLaunch } from "./audit-all.mjs";
 
+function bundledNpmReport() {
+  return {
+    vulnerabilities: {
+      openclaw: { nodes: ["node_modules/openclaw"], isDirect: true, via: ["npm"] },
+      npm: { nodes: ["node_modules/npm"], isDirect: false, via: ["tar", "minimatch"] },
+      tar: { nodes: ["node_modules/npm/node_modules/tar"], via: [{ name: "tar" }] },
+      minimatch: { nodes: ["node_modules/npm/node_modules/minimatch"], via: [{ name: "minimatch" }] },
+    },
+  };
+}
+
 describe("dependency audit gate", () => {
   it("ignores advisories that exist only inside OpenClaw's bundled npm package", () => {
     expect(
@@ -55,5 +66,30 @@ describe("dependency audit gate", () => {
         },
       }),
     ).toEqual([{ name: "brace-expansion", nodes: ["node_modules/brace-expansion"] }]);
+  });
+
+  it("does not count the npm and OpenClaw meta-advisories when every cause is inside the npm bundle", () => {
+    expect(blockingAuditFindings(bundledNpmReport())).toEqual([]);
+  });
+
+  it("keeps all related findings blocking when a cause also affects a package outside the bundle", () => {
+    const report = bundledNpmReport();
+    report.vulnerabilities.tar.nodes.push("node_modules/tar");
+
+    expect(blockingAuditFindings(report).map(({ name }) => name)).toEqual(["openclaw", "npm", "tar"]);
+  });
+
+  it.each(["openclaw", "npm"])("does not exempt a direct advisory on %s", (name) => {
+    const report = bundledNpmReport();
+    report.vulnerabilities[name].via.push({ name });
+
+    expect(blockingAuditFindings(report)).toContainEqual({ name, nodes: [`node_modules/${name}`] });
+  });
+
+  it("does not exempt meta-advisories whose causes are missing from the report", () => {
+    const report = bundledNpmReport();
+    delete report.vulnerabilities.tar;
+
+    expect(blockingAuditFindings(report).map(({ name }) => name)).toEqual(["openclaw", "npm"]);
   });
 });

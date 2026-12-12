@@ -80,7 +80,7 @@
     "@vitest/coverage-v8": "^5.0.0",
     "openclaw": "2026.10.5",
     "silk-wasm": "^3.7.1",
-    "tar": "7.5.22",
+    "tar": "8.1.7",
     "typescript": "^7.0.2",
     "vitest": "^5.0.0"
   },
@@ -121,9 +121,12 @@
     "registry": "https://registry.npmjs.org/"
   },
   "overrides": {
-    "openclaw": {
+    "openclaw@2026.10.5": {
       "body-parser": "2.4.0",
+      "minimatch@10.2.6": "11.0.12",
+      "tar@7.5.22": "$tar",
       "undici": "8.12.3",
+      "ws@8.22.0": "8.23.0",
       "zod": "4.6.7"
     }
   }

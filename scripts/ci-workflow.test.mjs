@@ -52,12 +52,21 @@ describe("OpenClaw CI compatibility matrix", () => {
     expect(validateJob).not.toContain("continue-on-error:");
   });
 
+  it("keeps development SDK dependency overrides off the other compatibility hosts", () => {
+    const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    const hostOverrides = Object.keys(packageJson.overrides).filter(
+      (name) => name === "openclaw" || name.startsWith("openclaw@"),
+    );
+
+    expect(hostOverrides).toEqual([`openclaw@${packageJson.devDependencies.openclaw}`]);
+  });
+
   it("installs the SDK on a supported Node.js before switching to the compatibility runtime", () => {
     const dependencySetupIndex = steps.indexOf("      - name: Set up dependency Node.js\n");
     const installIndex = steps.indexOf("      - name: Install dependencies\n");
     const hostInstallIndex = steps.indexOf("      - name: Install compatibility OpenClaw\n");
     const runtimeSetupIndex = steps.indexOf("      - name: Set up Node.js\n");
-    const verifyIndex = steps.indexOf("      - name: Verify plugin install and update commands\n");
+    const verifyIndex = steps.indexOf("      - name: Verify npm plugin install and update\n");
 
     expect(dependencySetupIndex).toBeGreaterThan(-1);
     expect(installIndex).toBeGreaterThan(dependencySetupIndex);
@@ -107,12 +116,13 @@ describe("OpenClaw CI compatibility matrix", () => {
   it("validates the resolved version and passes the exact result to runtime checks", () => {
     const install = steps.slice(
       steps.indexOf("      - name: Install compatibility OpenClaw\n"),
-      steps.indexOf("      - name: Verify plugin install and update commands\n"),
+      steps.indexOf("      - name: Verify npm plugin install and update\n"),
     );
 
-    expect(install).toContain('import { assertHostVersionSpec } from "./scripts/check-host-compatibility.mjs";');
-    expect(install).toContain("assertHostVersionSpec(process.env.OPENCLAW_SPEC, process.argv[1]);");
-    expect(install).toContain(`' "$installed_version"`);
+    expect(install).toContain(`npm view "openclaw@\${OPENCLAW_SPEC}" version --json`);
+    expect(install).toContain("selectHostVersion(process.env.OPENCLAW_SPEC,");
+    expect(install).toContain(`"openclaw@\${resolved_version}"`);
+    expect(install).toContain('[[ "$installed_version" != "$resolved_version" ]]');
     expect(install).toContain(`echo "installed_version=\${installed_version}" >> "$GITHUB_OUTPUT"`);
     expect(install).toContain("npm install --no-save --package-lock=false --ignore-scripts");
     expect(steps).toContain(
@@ -136,5 +146,36 @@ describe("OpenClaw CI compatibility matrix", () => {
     expect(steps).not.toContain("channel-message-only");
     expect(steps).not.toContain(".host-compat-dist");
     expect(steps).not.toContain("OPENCLAW_CHANGED_MODULE");
+  });
+
+  it("runs required validation before the ClawHub probe without ignoring its hard failures", () => {
+    const stepBlocks = steps.split("      - name: ").slice(1);
+    const npmIndex = stepBlocks.findIndex((step) => step.startsWith("Verify npm plugin install and update\n"));
+    const clawHubIndex = stepBlocks.findIndex((step) => step.startsWith("Verify ClawHub plugin install and update\n"));
+    const expectedVersion = `OPENCLAW_EXPECTED_VERSION: \${{ steps.openclaw.outputs.installed_version || matrix.openclaw_version }}`;
+
+    expect(npmIndex).toBeGreaterThan(-1);
+    for (const description of [
+      "Typecheck and build compatibility runtime",
+      "Smoke test compatibility runtime",
+      "Check project",
+      "Smoke test current runtime",
+      "Inspect package contents",
+    ]) {
+      const index = stepBlocks.findIndex((step) => step.startsWith(`${description}\n`));
+      expect(index).toBeGreaterThan(npmIndex);
+      expect(clawHubIndex).toBeGreaterThan(index);
+    }
+    expect(stepBlocks[npmIndex]).toContain("id: npm_lifecycle");
+    expect(stepBlocks[npmIndex]).toContain(expectedVersion);
+    expect(stepBlocks[npmIndex]).toContain("run: node scripts/check-plugin-install-update.mjs npm\n");
+    expect(stepBlocks[clawHubIndex]).toContain(
+      `if: \${{ !cancelled() && (steps.npm_lifecycle.outcome == 'success' || steps.npm_lifecycle.outcome == 'failure') }}`,
+    );
+    expect(stepBlocks[clawHubIndex]).toContain(expectedVersion);
+    expect(stepBlocks[clawHubIndex]).toContain("run: node scripts/check-plugin-install-update.mjs clawhub\n");
+    const gate = workflow.slice(workflow.indexOf("\n  gate:\n"), workflow.indexOf("\n  tag-release:\n"));
+    expect(gate).toContain(`VALIDATE_RESULT: \${{ needs.validate.result }}`);
+    expect(gate).toContain('"$VALIDATE_RESULT" != "success"');
   });
 });

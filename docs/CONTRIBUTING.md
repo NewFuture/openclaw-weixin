@@ -38,12 +38,13 @@ is not a separate CI target.
 | `beta` (moving npm dist-tag) | `24` (current patch) | Ubuntu | Compatibility |
 
 **Full** runs `npm run check`; the Ubuntu job also runs `npm run pack:check`
-and `npm run audit:all`. **Compatibility** installs the selected host without
-changing the lockfile, verifies that monthly ranges resolve to a stable version
-in the requested month, and checks exact pins by equality. It records the resolved
-version, runs install/update checks, then `npm run typecheck` and `npm run build`
-against that host before the runtime smoke. Both checks receive the exact
-resolved version.
+and `npm run audit:all`. **Compatibility** resolves the registry target to an exact
+version before installing it without changing the lockfile. The installed version
+must match the resolved version. CI runs the npm install/update check, then
+`npm run typecheck` and `npm run build` against that host before the runtime
+smoke. The lifecycle and runtime checks receive the exact resolved version.
+Development SDK dependency overrides apply only to the pinned host version, so
+other hosts use their own dependency constraints.
 
 Dependency installation uses Node.js `24.16.0` for fixed targets and the current
 24.x patch for `2026.10.x` and `beta`, before switching to the runtime listed in
@@ -52,9 +53,14 @@ jobs retain older hosts. The plugin's own Node.js `22.22.3` floor is unchanged.
 
 Both modes run `node scripts/check-host-compatibility.mjs` in a fresh process
 against the newly built plugin: real SDK imports, plugin/channel registration,
-typing callbacks, config mutation, and channel ID/alias resolution. The separate
-`node scripts/check-plugin-install-update.mjs` check exercises registry-published
-packages, not the current source checkout.
+typing callbacks, config mutation, and channel ID/alias resolution. The lifecycle
+checks (`node scripts/check-plugin-install-update.mjs npm` and
+`node scripts/check-plugin-install-update.mjs clawhub`) exercise published
+packages, not the current source checkout. ClawHub runs separately after the
+other validation steps. For this repository's published ClawHub package, CI uses
+`--acknowledge-clawhub-risk` to acknowledge older hosts' risk warnings in
+non-interactive runs, only when the respective install or update command
+advertises it. A failed install or update still fails CI.
 
 The `2026.10.x` and beta jobs follow the current patch of their Node.js major
 because newer hosts can raise their runtime floor. Only these jobs enable
@@ -152,6 +158,11 @@ dependency are omitted:
 ```shell
 npm run audit:deps
 ```
+
+CI also runs `npm run audit:all` on the full lockfile. Findings confined to
+OpenClaw's npm bundle, including npm and OpenClaw audit entries caused solely
+by those findings, are reported separately. Direct advisories on either
+package and findings outside that bundle still fail the check.
 
 Apply repository formatting with:
 
