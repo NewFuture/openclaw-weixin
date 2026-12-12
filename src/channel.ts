@@ -214,14 +214,15 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
           throw new Error("weixin: contextToken missing; ask the recipient to message the bot before sending media");
         }
         const revalidateOutboundSend = (): string => {
-          const current = resolveWeixinAccount(ctx.cfg, ctx.accountId ?? storageAccountId, { outbound: true });
+          const current = ctx.accountId
+            ? resolveWeixinAccount(ctx.cfg, ctx.accountId, { outbound: true })
+            : resolveOutboundAccount(ctx.cfg, ctx.to);
           assertSessionActive(storageAccountId);
           if (
             current.primaryId !== storageAccountId ||
             !current.configured ||
             current.token !== account.token ||
-            current.baseUrl !== account.baseUrl ||
-            (!ctx.accountId && !current.enabled)
+            current.baseUrl !== account.baseUrl
           ) {
             aLog.error("sendMedia: account state changed before send");
             throw new Error("weixin: account state changed before sending media");

@@ -387,6 +387,50 @@ describe("context-token-store", () => {
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
+  it("re-runs automatic selection on media revalidation, preserving empty accountId and rejecting new ambiguity or pending cleanup", async () => {
+    const { sendMedia, fetch } = await prepareColdOutbound(["account-a", "account-b"]);
+    const { saveWeixinAccount } = await import("../auth/accounts.js");
+    const to = "user-test@im.wechat";
+    const mediaUrl = path.join(stateDir, "auto.txt");
+    fs.writeFileSync(mediaUrl, "synthetic attachment");
+
+    // Empty string accountId stays on the automatic branch during revalidation.
+    fetch
+      .mockResolvedValueOnce(Response.json({ upload_full_url: "https://cdn.example.test/upload" }))
+      .mockResolvedValueOnce(new Response(null, { headers: { "x-encrypted-param": "synthetic-download" } }))
+      .mockResolvedValueOnce(new Response("{}"));
+    await expect(sendMedia({ cfg: {}, to, text: "", mediaUrl, accountId: "" })).resolves.toMatchObject({
+      channel: "openclaw-weixin",
+    });
+
+    // If another enabled account gains a matching token during upload, revalidation rejects ambiguity.
+    fetch.mockClear();
+    fetch
+      .mockResolvedValueOnce(Response.json({ upload_full_url: "https://cdn.example.test/upload" }))
+      .mockImplementationOnce(async () => {
+        writeAccountFile("account-a", { [to]: "context-a" });
+        return new Response(null, { headers: { "x-encrypted-param": "synthetic-download" } });
+      });
+    await expect(sendMedia({ cfg: {}, to, text: "", mediaUrl })).rejects.toThrow("ambiguous account");
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    // If an unresolved cleanup plan appears for any owner during upload, automatic revalidation rejects.
+    fs.unlinkSync(accountFilePath("account-a"));
+    fetch.mockClear();
+    fetch
+      .mockResolvedValueOnce(Response.json({ upload_full_url: "https://cdn.example.test/upload" }))
+      .mockImplementationOnce(async () => {
+        saveWeixinAccount("other-new-im-bot", {
+          token: "tok-other",
+          userId: "other-owner",
+          pendingStaleAccountCleanup: { aliasId: null, staleAccounts: undefined },
+        });
+        return new Response(null, { headers: { "x-encrypted-param": "synthetic-download" } });
+      });
+    await expect(sendMedia({ cfg: {}, to, text: "", mediaUrl })).rejects.toThrow("pending stale-account cleanup");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("reads legacy raw-ID context-token snapshots on ENOENT and fails closed on read errors", async () => {
     const { sendText, fetch } = await prepareColdOutbound(["legacy@im.bot"]);
     const to = "user-test@im.wechat";
