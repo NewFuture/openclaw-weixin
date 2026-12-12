@@ -105,7 +105,7 @@ jobs:
             validation: compatibility
           - os: ubuntu-latest
             node-version: "24.16.0"
-            openclaw_version: "2026.10.5"
+            openclaw_version: "2026.12.10"
             validation: strict
             pack_check: true
             dependency_audit: true
@@ -115,7 +115,7 @@ jobs:
             validation: compatibility
           - os: windows-latest
             node-version: "24.16.0"
-            openclaw_version: "2026.10.5"
+            openclaw_version: "2026.12.10"
             validation: strict
           - os: ubuntu-latest
             node-version: "24"

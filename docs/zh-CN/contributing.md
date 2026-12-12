@@ -15,7 +15,7 @@ Node.js 24.16.0 环境，以及当前 Node.js 26 运行时。
 
 ### OpenClaw 兼容矩阵
 
-最低支持宿主仍为 `2026.6.1`，锁文件 SDK 和构建元数据固定为 `2026.10.5`。CI 使用
+最低支持宿主仍为 `2026.6.1`，锁文件 SDK 和构建元数据固定为 `2026.12.10`。CI 使用
 以下明确组合，不对所有宿主、Node.js 版本和操作系统做全排列。兼容性目标使用 npm 的
 `x` 范围，每次运行自动选择该月份最新的稳定补丁版；锁文件 SDK 仍精确锁定。
 最低支持版本不变，不再作为独立 CI 目标。
@@ -26,16 +26,16 @@ Node.js 24.16.0 环境，以及当前 Node.js 26 运行时。
 | `2026.7.x`（7 月最新稳定补丁 / Node.js 22 下限） | `22.22.3` | Ubuntu | 兼容性 |
 | `2026.8.x`（8 月最新稳定补丁） | `24.15.0` | Ubuntu、Windows | 兼容性 |
 | `2026.9.x`（9 月最新稳定补丁） | `24.16.0` | Ubuntu | 兼容性 |
-| `2026.10.5`（锁文件 SDK） | `24.16.0` | Ubuntu、Windows | 完整 |
-| `2026.10.x`（10 月最新稳定补丁 / 当前运行时） | `26`（当前补丁版） | Ubuntu | 兼容性 |
+| `2026.12.10`（锁文件 SDK） | `24.16.0` | Ubuntu、Windows | 完整 |
+| `2026.10.x`（10 月最新稳定补丁） | `26`（当前补丁版） | Ubuntu | 兼容性 |
 | `beta`（浮动 npm dist-tag） | `24`（当前补丁版） | Ubuntu | 兼容性 |
 
 **完整验证**运行 `npm run check`，Ubuntu 作业还运行 `npm run pack:check` 和
 `npm run audit:all`。**兼容性验证**先从仓库解析目标的精确版本，再安装宿主，不修改锁
 文件，并确认安装版本与解析结果一致。CI 先运行 npm
 安装/更新检查，再用该宿主执行 `npm run typecheck` 和 `npm run build`，最后运行冒烟测试；
-安装/更新与运行时检查都接收实际解析的精确版本。开发 SDK 的依赖覆盖仅适用于固定的宿主
-版本，其他宿主仍使用自身声明的依赖约束。
+安装/更新与运行时检查都接收实际解析的精确版本。开发 SDK 的 `minimatch` 安全覆盖仅适用于
+固定的宿主版本；打包工具使用的 `tar` 不会覆盖任何宿主的依赖。
 
 固定目标使用 Node.js `24.16.0` 安装依赖，`2026.10.x` 和 `beta` 使用 24.x 当前补丁版，
 随后再切换到矩阵列出的运行时。浮动目标可能提高运行时下限，旧 Node.js 作业因此保留
@@ -173,7 +173,7 @@ npm 兜底。ClawHub 转换器保留直接命令顺序，将暂存标题和包�
 
 ```shell
 npx --yes clawhub@0.23.3 package validate <clawpack-root>/package \
-  --out <report-output> --openclaw-version 2026.10.5 --json
+  --out <report-output> --openclaw-version 2026.12.10 --json
 npx --yes clawhub@0.23.3 package publish \
   <clawhub-output>/openclaw-wechat-<version>.tgz \
   --family code-plugin --owner newfuture --display-name WeChat \
