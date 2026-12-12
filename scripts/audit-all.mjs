@@ -52,10 +52,22 @@ export function blockingAuditFindings(report) {
     }
   }
 
+  const visiting = new Set();
+  function isBundledCause(name) {
+    if (!bundledOnly.has(name) || visiting.has(name)) return false;
+    const via = vulnerabilities[name].via;
+    if (!Array.isArray(via) || via.length === 0) return false;
+
+    visiting.add(name);
+    const bundled = via.every((cause) => (typeof cause === "string" ? isBundledCause(cause) : cause?.name === name));
+    visiting.delete(name);
+    return bundled;
+  }
+
   // npm audit also reports the parents of a bundled advisory as vulnerable.
   const bundledNpmMeta =
     vulnerabilities.npm?.isDirect === false &&
-    isMetaAdvisoryAt(vulnerabilities.npm, "node_modules/npm", (cause) => bundledOnly.has(cause));
+    isMetaAdvisoryAt(vulnerabilities.npm, "node_modules/npm", isBundledCause);
   if (!bundledNpmMeta) return blocking;
 
   const openClawNpmMeta = isMetaAdvisoryAt(
@@ -107,7 +119,7 @@ function main() {
     }
     return;
   }
-  console.error("npm audit found vulnerabilities outside OpenClaw's bundled npm package:");
+  console.error("npm audit found vulnerabilities not attributable solely to OpenClaw's bundled npm package:");
   for (const finding of blocking) {
     console.error(`- ${finding.name}: ${finding.nodes.join(", ") || "unknown path"}`);
   }

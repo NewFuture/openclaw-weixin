@@ -164,7 +164,8 @@ npm run audit:deps
 CI also runs `npm run audit:all` on the full lockfile. Findings confined to
 OpenClaw's npm bundle, including npm and OpenClaw audit entries caused solely
 by those findings, are reported separately. Direct advisories on either
-package and findings outside that bundle still fail the check.
+package and findings outside the bundle still fail the check. The exception
+for npm and OpenClaw meta-advisories requires a complete cause chain.
 
 Apply repository formatting with:
 

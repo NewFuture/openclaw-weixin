@@ -92,4 +92,26 @@ describe("dependency audit gate", () => {
 
     expect(blockingAuditFindings(report).map(({ name }) => name)).toEqual(["openclaw", "npm"]);
   });
+
+  it("exempts npm parents when an indirect bundled cause leads to a bundled advisory", () => {
+    const report = bundledNpmReport();
+    report.vulnerabilities.npm.via.push("glob");
+    report.vulnerabilities.glob = {
+      nodes: ["node_modules/npm/node_modules/glob"],
+      via: ["minimatch"],
+    };
+
+    expect(blockingAuditFindings(report)).toEqual([]);
+  });
+
+  it.each(["missing-package", "glob"])("keeps npm parents blocking for an unresolved bundled cause: %s", (cause) => {
+    const report = bundledNpmReport();
+    report.vulnerabilities.npm.via.push("glob");
+    report.vulnerabilities.glob = {
+      nodes: ["node_modules/npm/node_modules/glob"],
+      via: [cause],
+    };
+
+    expect(blockingAuditFindings(report).map(({ name }) => name)).toEqual(["openclaw", "npm"]);
+  });
 });
