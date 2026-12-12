@@ -119,9 +119,10 @@ describe("OpenClaw CI compatibility matrix", () => {
       steps.indexOf("      - name: Verify npm plugin install and update\n"),
     );
 
-    expect(install).toContain('import { assertHostVersionSpec } from "./scripts/check-host-compatibility.mjs";');
-    expect(install).toContain("assertHostVersionSpec(process.env.OPENCLAW_SPEC, process.argv[1]);");
-    expect(install).toContain(`' "$installed_version"`);
+    expect(install).toContain(`npm view "openclaw@\${OPENCLAW_SPEC}" version --json`);
+    expect(install).toContain("selectHostVersion(process.env.OPENCLAW_SPEC,");
+    expect(install).toContain(`"openclaw@\${resolved_version}"`);
+    expect(install).toContain('[[ "$installed_version" != "$resolved_version" ]]');
     expect(install).toContain(`echo "installed_version=\${installed_version}" >> "$GITHUB_OUTPUT"`);
     expect(install).toContain("npm install --no-save --package-lock=false --ignore-scripts");
     expect(steps).toContain(

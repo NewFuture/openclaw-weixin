@@ -28,6 +28,22 @@ export function assertHostVersionSpec(spec, installedVersion) {
   }
 }
 
+export function selectHostVersion(spec, response) {
+  const versions = Array.isArray(response) ? response : [response];
+  if (versions.length === 0 || (!spec.endsWith(".x") && versions.length !== 1)) {
+    throw new Error("npm did not return the expected number of OpenClaw versions");
+  }
+  for (const version of versions) {
+    if (typeof version !== "string" || !/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(version)) {
+      throw new Error("npm did not return an exact OpenClaw version");
+    }
+    assertHostVersionSpec(spec, version);
+  }
+  return versions.reduce((latest, version) =>
+    Number(version.split(".")[2]) > Number(latest.split(".")[2]) ? version : latest,
+  );
+}
+
 export function hostSupportsChannelAliases(hostVersion) {
   const match = /^(\d+)\.(\d+)\.(\d+)(?:-|$)/.exec(hostVersion.trim());
   if (!match) {

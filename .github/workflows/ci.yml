@@ -148,13 +148,21 @@ jobs:
           OPENCLAW_SPEC: ${{ matrix.openclaw_version }}
         run: |
           set -euo pipefail
+          resolved_version="$(
+            npm view "openclaw@${OPENCLAW_SPEC}" version --json |
+              node --input-type=module -e '
+                import { readFileSync } from "node:fs";
+                import { selectHostVersion } from "./scripts/check-host-compatibility.mjs";
+                process.stdout.write(selectHostVersion(process.env.OPENCLAW_SPEC, JSON.parse(readFileSync(0, "utf8"))));
+              '
+          )"
           npm install --no-save --package-lock=false --ignore-scripts \
-            "openclaw@${OPENCLAW_SPEC}"
+            "openclaw@${resolved_version}"
           installed_version="$(node -p 'require("./node_modules/openclaw/package.json").version')"
-          node --input-type=module -e '
-            import { assertHostVersionSpec } from "./scripts/check-host-compatibility.mjs";
-            assertHostVersionSpec(process.env.OPENCLAW_SPEC, process.argv[1]);
-          ' "$installed_version"
+          if [[ "$installed_version" != "$resolved_version" ]]; then
+            echo "::error::Installed OpenClaw does not match the resolved version ${resolved_version}."
+            exit 1
+          fi
           echo "Resolved OpenClaw ${OPENCLAW_SPEC} to ${installed_version}."
           echo "installed_version=${installed_version}" >> "$GITHUB_OUTPUT"
 
