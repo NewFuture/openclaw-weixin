@@ -3,14 +3,15 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({
-  logger: {
+const mocks = vi.hoisted(() => {
+  const logger = {
     info: vi.fn(),
     debug: vi.fn(),
     warn: vi.fn(),
     error: vi.fn(),
-  },
-}));
+  };
+  return { logger: { ...logger, withAccount: () => logger } };
+});
 
 vi.mock("../util/logger.js", () => ({ logger: mocks.logger }));
 
@@ -123,6 +124,61 @@ describe("context-token-store", () => {
     expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toMatchObject({
       msg: { to_user_id: to, context_token: "context-b" },
     });
+  });
+
+  it.each(["attachment", "text fallback through an alias"])(
+    "uses a persisted token for a cold media %s",
+    async (kind) => {
+      const { sendMedia, fetch } = await prepareColdOutbound();
+      const to = "user-test@im.wechat";
+      let mediaUrl: string | undefined;
+      let accountId: string | undefined;
+      if (kind === "attachment") {
+        mediaUrl = path.join(stateDir, "example.txt");
+        fs.writeFileSync(mediaUrl, "synthetic attachment");
+        fetch
+          .mockResolvedValueOnce(Response.json({ upload_full_url: "https://cdn.example.test/upload" }))
+          .mockResolvedValueOnce(new Response(null, { headers: { "x-encrypted-param": "synthetic-download" } }));
+      } else {
+        const { bindWeixinAccountAlias } = await import("../auth/accounts.js");
+        accountId = "test-alias";
+        bindWeixinAccountAlias(accountId, "account-b");
+        writeAccountFile(accountId, { [to]: "wrong-token" });
+      }
+
+      await expect(
+        sendMedia({ cfg: {}, to, text: mediaUrl ? "" : "hello", mediaUrl, accountId }),
+      ).resolves.toMatchObject({
+        channel: "openclaw-weixin",
+      });
+
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+        ...(mediaUrl ? ["https://api.example.test/ilink/bot/getuploadurl", "https://cdn.example.test/upload"] : []),
+        "https://api.example.test/ilink/bot/sendmessage",
+      ]);
+      const [, options] = fetch.mock.calls.at(-1) ?? [];
+      expect(options?.headers).toMatchObject({ Authorization: "Bearer bot-token-account-b" });
+      expect(JSON.parse(String(options?.body))).toMatchObject({
+        msg: {
+          to_user_id: to,
+          context_token: "context-b",
+          item_list: mediaUrl ? [{ file_item: { file_name: "example.txt" } }] : [{ text_item: { text: "hello" } }],
+        },
+      });
+    },
+  );
+
+  it.each([
+    ["ambiguous", '{"user-test@im.wechat":"context-a"}', "ambiguous account"],
+    ["unreadable", "{invalid", "cannot determine which account to use"],
+  ])("does not fetch or upload media with an %s candidate set", async (_case, raw, message) => {
+    const { sendMedia, fetch } = await prepareColdOutbound();
+    fs.writeFileSync(accountFilePath("account-a"), raw);
+
+    await expect(
+      sendMedia({ cfg: {}, to: "user-test@im.wechat", text: "", mediaUrl: "https://media.example.test/file.txt" }),
+    ).rejects.toThrow(message);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -303,7 +359,7 @@ describe("context-token-store", () => {
       throw Object.assign(new Error("synthetic filesystem error"), { code: "EACCES" });
     });
 
-    store.clearContextTokensForAccount("account-a");
+    expect(() => store.clearContextTokensForAccount("account-a")).toThrow("could not clear stored context tokens");
 
     expect(readAccountFile("account-a")).toEqual({ "user-a": "token-stale" });
     expect(store.getContextToken("account-a", "user-a")).toBeUndefined();
@@ -312,6 +368,32 @@ describe("context-token-store", () => {
     expect(readAccountFile("account-a")).toEqual({ "user-b": "token-fresh" });
     writeAccountFile("account-a", { "user-c": "token-c" });
     expect(store.getContextToken("account-a", "user-c")).toBe("token-c");
+  });
+
+  it("reports failed stale-account cleanup and removes persisted tokens on retry", async () => {
+    const { clearStaleAccountsForUserId, listIndexedWeixinAccountIds, registerWeixinAccountId, saveWeixinAccount } =
+      await import("../auth/accounts.js");
+    saveWeixinAccount("account-stale", { token: "bot-token", userId: "test-owner" });
+    registerWeixinAccountId("account-stale");
+    writeAccountFile("account-stale", { "test-recipient": "token-stale" });
+    const gateway = await loadStore();
+    vi.spyOn(fs, "unlinkSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error(accountFilePath("account-stale")), { code: "EACCES" });
+    });
+
+    expect(() =>
+      clearStaleAccountsForUserId("account-current", "test-owner", gateway.clearContextTokensForAccount),
+    ).toThrow(/^weixin: could not clear stored context tokens for a stale account$/);
+    expect(listIndexedWeixinAccountIds()).toContain("account-stale");
+
+    vi.resetModules();
+    const freshStore = await loadStore();
+    expect(freshStore.findAccountIdsByContextToken(["account-stale"], "test-recipient")).toEqual(["account-stale"]);
+    clearStaleAccountsForUserId("account-current", "test-owner", freshStore.clearContextTokensForAccount);
+    expect(listIndexedWeixinAccountIds()).not.toContain("account-stale");
+
+    vi.resetModules();
+    expect((await loadStore()).getContextToken("account-stale", "test-recipient")).toBeUndefined();
   });
 
   it.each(["{not-json", '"invalid-token"', '["invalid-token"]'])("warns on malformed disk state: %s", async (raw) => {
@@ -356,7 +438,9 @@ describe("context-token-store", () => {
       throw new Error(`${privatePayload} ${clearPath}`);
     });
 
-    store.clearContextTokensForAccount("account-clear-error");
+    expect(() => store.clearContextTokensForAccount("account-clear-error")).toThrow(
+      "could not clear stored context tokens",
+    );
 
     const warnings = mocks.logger.warn.mock.calls.flat().join(" ");
     expect(warnings.match(/<state-file>/g)).toHaveLength(3);
@@ -376,9 +460,9 @@ async function prepareColdOutbound(accountIds = ["account-a", "account-b"]) {
   }
   writeAccountFile("account-b", { "User-Test@im.wechat": "context-b" });
   const { weixinPlugin } = await import("../channel.js");
-  const sendText = weixinPlugin.outbound?.sendText;
-  if (!sendText) throw new Error("Weixin outbound.sendText is missing");
-  return { sendText, fetch };
+  const { sendText, sendMedia } = weixinPlugin.outbound ?? {};
+  if (!sendText || !sendMedia) throw new Error("Weixin outbound adapters are missing");
+  return { sendText, sendMedia, fetch };
 }
 
 async function loadStore(): Promise<typeof import("./inbound.js")> {

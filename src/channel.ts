@@ -57,10 +57,9 @@ function resolveLocalPath(mediaUrl: string): string {
  * Resolve the enabled account for an outbound message when the caller
  * did not provide one (e.g. cron delivery without explicit accountId).
  *
- * Priority:
- *   1. Multiple accounts → match via contextToken for the `to` recipient
- *   2. Single account → use it directly
- *   3. No match → throw a descriptive error
+ * Use the only enabled account directly. With multiple enabled accounts, use
+ * the unique context-token match. Reject missing or ambiguous matches and
+ * unreadable candidate snapshots rather than guessing.
  */
 function resolveOutboundAccount(cfg: OpenClawConfig, to: string): ResolvedWeixinAccount {
   const allIds = listWeixinAccountIds(cfg);

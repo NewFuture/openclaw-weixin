@@ -130,7 +130,7 @@ export function clearContextTokensForAccount(accountId: string): void {
       logger.warn(
         `clearContextTokensForAccount: failed to remove account-scoped state: ${formatContextTokenStoreError(err)}`,
       );
-      return;
+      throw new Error("weixin: could not clear stored context tokens for a stale account");
     }
   }
   failedContextTokenClears.delete(accountId);

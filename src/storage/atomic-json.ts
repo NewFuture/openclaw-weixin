@@ -19,7 +19,7 @@ export function writeJsonFileAtomic(filePath: string, value: unknown, indent = 2
     try {
       fs.rmSync(tempPath, { force: true });
     } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], "Failed to write and clean up JSON snapshot");
+      throw new AggregateError([error, cleanupError], "Failed to write and clean up JSON snapshot", { cause: error });
     }
     throw error;
   }
