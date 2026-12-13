@@ -152,8 +152,9 @@ async function sendMediaItems(params: {
   mediaItem: MessageItem;
   opts: WeixinMessageSendOptions;
   label: string;
+  resolveContextToken?: () => string | undefined;
 }): Promise<{ messageId: string }> {
-  const { to, text, mediaItem, opts, label } = params;
+  const { to, text, mediaItem, opts, label, resolveContextToken } = params;
   const runId = opts.runId;
 
   const items: MessageItem[] = [];
@@ -164,6 +165,13 @@ async function sendMediaItems(params: {
 
   let lastClientId = "";
   for (const item of items) {
+    const contextToken = resolveContextToken ? resolveContextToken() : opts.contextToken;
+    if (!contextToken) {
+      logger.error(`${label}: contextToken missing — refusing to send (silent-drop risk; upstream #247)`);
+      throw new Error(
+        `[openclaw-weixin] ${label}: contextToken missing — refusing to send to avoid silent-drop (upstream issue #247)`,
+      );
+    }
     lastClientId = generateClientId();
     const req: SendMessageReq = {
       msg: {
@@ -173,7 +181,7 @@ async function sendMediaItems(params: {
         message_type: MessageType.BOT,
         message_state: MessageState.FINISH,
         item_list: [item],
-        context_token: opts.contextToken ?? undefined,
+        context_token: contextToken,
         run_id: runId,
       },
     };
@@ -208,9 +216,10 @@ export async function sendImageMessageWeixin(params: {
   text: string;
   uploaded: UploadedFileInfo;
   opts: WeixinMessageSendOptions;
+  resolveContextToken?: () => string | undefined;
 }): Promise<{ messageId: string }> {
-  const { to, text, uploaded, opts } = params;
-  if (!opts.contextToken) {
+  const { to, text, uploaded, opts, resolveContextToken } = params;
+  if (!resolveContextToken && !opts.contextToken) {
     logger.error("sendImageMessageWeixin: contextToken missing — refusing to send (silent-drop risk; upstream #247)");
     throw new Error(
       "[openclaw-weixin] sendImageMessageWeixin: contextToken missing — refusing to send to avoid silent-drop (upstream issue #247)",
@@ -232,7 +241,14 @@ export async function sendImageMessageWeixin(params: {
     },
   };
 
-  return sendMediaItems({ to, text, mediaItem: imageItem, opts, label: "sendImageMessageWeixin" });
+  return sendMediaItems({
+    to,
+    text,
+    mediaItem: imageItem,
+    opts,
+    label: "sendImageMessageWeixin",
+    resolveContextToken,
+  });
 }
 
 /**
@@ -245,9 +261,10 @@ export async function sendVideoMessageWeixin(params: {
   text: string;
   uploaded: UploadedFileInfo;
   opts: WeixinMessageSendOptions;
+  resolveContextToken?: () => string | undefined;
 }): Promise<{ messageId: string }> {
-  const { to, text, uploaded, opts } = params;
-  if (!opts.contextToken) {
+  const { to, text, uploaded, opts, resolveContextToken } = params;
+  if (!resolveContextToken && !opts.contextToken) {
     logger.error("sendVideoMessageWeixin: contextToken missing — refusing to send (silent-drop risk; upstream #247)");
     throw new Error(
       "[openclaw-weixin] sendVideoMessageWeixin: contextToken missing — refusing to send to avoid silent-drop (upstream issue #247)",
@@ -266,7 +283,14 @@ export async function sendVideoMessageWeixin(params: {
     },
   };
 
-  return sendMediaItems({ to, text, mediaItem: videoItem, opts, label: "sendVideoMessageWeixin" });
+  return sendMediaItems({
+    to,
+    text,
+    mediaItem: videoItem,
+    opts,
+    label: "sendVideoMessageWeixin",
+    resolveContextToken,
+  });
 }
 
 /**
@@ -280,9 +304,10 @@ export async function sendFileMessageWeixin(params: {
   fileName: string;
   uploaded: UploadedFileInfo;
   opts: WeixinMessageSendOptions;
+  resolveContextToken?: () => string | undefined;
 }): Promise<{ messageId: string }> {
-  const { to, text, fileName, uploaded, opts } = params;
-  if (!opts.contextToken) {
+  const { to, text, fileName, uploaded, opts, resolveContextToken } = params;
+  if (!resolveContextToken && !opts.contextToken) {
     logger.error("sendFileMessageWeixin: contextToken missing — refusing to send (silent-drop risk; upstream #247)");
     throw new Error(
       "[openclaw-weixin] sendFileMessageWeixin: contextToken missing — refusing to send to avoid silent-drop (upstream issue #247)",
@@ -301,5 +326,12 @@ export async function sendFileMessageWeixin(params: {
     },
   };
 
-  return sendMediaItems({ to, text, mediaItem: fileItem, opts, label: "sendFileMessageWeixin" });
+  return sendMediaItems({
+    to,
+    text,
+    mediaItem: fileItem,
+    opts,
+    label: "sendFileMessageWeixin",
+    resolveContextToken,
+  });
 }
