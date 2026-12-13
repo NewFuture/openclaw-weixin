@@ -13,7 +13,7 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/) format.
   ingress-based hosts. Paired owners can reach host `/exec` handling without
   removing the channel prefix. The `openclaw-wechat:` alias also matches;
   `account:openclaw-weixin:<account-id>:<sender-id>` matches only the receiving
-  account on hosts that support account-qualified owners. Account pairing,
+  account by primary ID or bound alias on hosts that support account-qualified owners. Account pairing,
   Exec policy, and approval requirements remain unchanged.
 
 ## [3.3.4] - 2026-12-13

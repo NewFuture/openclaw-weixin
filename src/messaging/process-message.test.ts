@@ -492,6 +492,40 @@ describe("processOneMessage", () => {
     expect(mocks.sendMessage).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { selectorAccount: "leader", expectedAccount: "leader" },
+    { selectorAccount: SYNTHETIC_ACCOUNT_ID, expectedAccount: SYNTHETIC_ACCOUNT_ID },
+    { selectorAccount: "other-account", expectedAccount: undefined },
+  ])("uses the matching scoped owner account in the host context ($selectorAccount)", async (testCase) => {
+    const { resolveWeixinSenderAccess } =
+      await vi.importActual<typeof import("./sender-access.js")>("./sender-access.js");
+    mocks.resolveSenderAccess.mockImplementationOnce((params) =>
+      resolveWeixinSenderAccess(params, { loadLegacy: async () => null }),
+    );
+    const harness = createChannelRuntimeHarness("routed");
+    const deps = makeDeps(harness.channelRuntime);
+    deps.routeAccountId = "leader";
+    deps.config = {
+      commands: { ownerAllowFrom: [`account:openclaw-weixin:${testCase.selectorAccount}:${SYNTHETIC_USER_ID}`] },
+    };
+
+    await processOneMessage(makeTextMessage("/exec"), deps);
+
+    if (!testCase.expectedAccount) {
+      expect(harness.mocks.dispatch).not.toHaveBeenCalled();
+      return;
+    }
+    expect(harness.mocks.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        accountId: SYNTHETIC_ACCOUNT_ID,
+        ctxPayload: expect.objectContaining({ AccountId: testCase.expectedAccount, CommandAuthorized: true }),
+        record: expect.objectContaining({
+          updateLastRoute: expect.objectContaining({ accountId: SYNTHETIC_ACCOUNT_ID }),
+        }),
+      }),
+    );
+  });
+
   it("forwards a denied command authorization without dropping an admitted sender", async () => {
     const harness = createChannelRuntimeHarness();
     mocks.resolveSenderAccess.mockResolvedValue({ dropped: false, commandAuthorized: false });

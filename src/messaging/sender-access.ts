@@ -24,6 +24,7 @@ export type WeixinCommandRuntime = {
 export type WeixinSenderAccess = {
   commandAuthorized: boolean;
   dropped: boolean;
+  commandAccountId?: string;
 };
 
 type CommandDetection = {
@@ -79,21 +80,21 @@ export function senderAccessFromIngress(result: ResolvedChannelMessageIngress): 
   };
 }
 
+function resolveScopedCommandOwner(entry: string | number, accountId: string): string | undefined {
+  const scoped = typeof entry === "string" && /^account:([^:]+):([^:]+):(.+)$/i.exec(entry.trim());
+  if (!scoped) return undefined;
+  const [, channel, account, sender] = scoped;
+  if (channel.trim().toLowerCase() !== CHANNEL_ID || normalizeOptionalAccountId(account) !== accountId) {
+    return undefined;
+  }
+  const senderId = sender.trim();
+  return senderId && senderId !== "*" ? senderId : undefined;
+}
+
 function normalizeCommandOwnerAllowFromEntry(entry: string | number, accountId: string): string | number | undefined {
   if (typeof entry !== "string") return entry;
   const value = entry.trim();
-  if (/^account:/i.test(value)) {
-    const scoped = /^account:([^:]+):([^:]+):(.+)$/i.exec(value);
-    if (!scoped) return undefined;
-    const [, channel, account, sender] = scoped;
-    const senderId = sender.trim();
-    return channel.trim().toLowerCase() === CHANNEL_ID &&
-      normalizeOptionalAccountId(account) === accountId &&
-      senderId &&
-      senderId !== "*"
-      ? senderId
-      : undefined;
-  }
+  if (/^account:/i.test(value)) return resolveScopedCommandOwner(entry, accountId);
   const prefix = [`${CHANNEL_ID}:`, "openclaw-wechat:"].find((prefix) => value.toLowerCase().startsWith(prefix));
   if (!prefix) return entry;
   const senderId = value.slice(prefix.length).trim();
@@ -167,6 +168,7 @@ type SenderAccessDeps = {
 export async function resolveWeixinSenderAccess(
   params: {
     accountId: string;
+    routeAccountId?: string;
     senderId: string;
     rawBody: string;
     config: OpenClawConfig;
@@ -210,8 +212,20 @@ export async function resolveWeixinSenderAccess(
   const loadDetection = deps.loadCommandDetection ?? loadCommandDetection;
   const detection = await loadDetection();
   const storeAllowFrom = await readAllowFromStore();
-  const commandOwners = commandOwnerAllowFromForHost(params.config, params.accountId);
   const mayAuthorizeCommand = detection.shouldComputeCommandAuthorized(params.rawBody, params.config);
+  const routeAccountId = normalizeOptionalAccountId(params.routeAccountId);
+  const commandAccountId =
+    mayAuthorizeCommand &&
+    routeAccountId &&
+    routeAccountId !== normalizeAccountId(params.accountId) &&
+    params.config.commands?.ownerAllowFrom?.some(
+      (entry) => resolveScopedCommandOwner(entry, routeAccountId) === params.senderId.trim(),
+    )
+      ? routeAccountId
+      : undefined;
+  const commandOwners = mayAuthorizeCommand
+    ? commandOwnerAllowFromForHost(params.config, commandAccountId ?? params.accountId)
+    : undefined;
   const result = await resolveIngress({
     channelId: CHANNEL_ID,
     accountId: params.accountId,
@@ -232,5 +246,6 @@ export async function resolveWeixinSenderAccess(
         }
       : {}),
   });
-  return senderAccessFromIngress(result);
+  const access = senderAccessFromIngress(result);
+  return !access.dropped && access.commandAuthorized && commandAccountId ? { ...access, commandAccountId } : access;
 }
