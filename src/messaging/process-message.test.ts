@@ -1,4 +1,5 @@
 import type { createTypingCallbacks } from "openclaw/plugin-sdk/channel-outbound";
+import { resolveCommandAuthorizationAsync } from "openclaw/plugin-sdk/command-auth-native";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { REFERENCED_IMAGE_MESSAGE } from "../../test/fixtures/inbound-messages.js";
 import { createChannelRuntimeHarness, deliverInboundReply } from "../../test/helpers/channel-runtime.js";
@@ -524,6 +525,16 @@ describe("processOneMessage", () => {
         }),
       }),
     );
+    const [turn] = harness.mocks.dispatch.mock.calls[0];
+    const hostAuthorization = (ctx: typeof turn.ctxPayload) =>
+      resolveCommandAuthorizationAsync({ ctx, cfg: deps.config, commandAuthorized: ctx.CommandAuthorized === true });
+    await expect(hostAuthorization(turn.ctxPayload)).resolves.toMatchObject({
+      senderIsOwner: true,
+      isAuthorizedSender: true,
+    });
+    await expect(hostAuthorization({ ...turn.ctxPayload, AccountId: "other-account" })).resolves.toMatchObject({
+      senderIsOwner: false,
+    });
   });
 
   it("forwards a denied command authorization without dropping an admitted sender", async () => {
