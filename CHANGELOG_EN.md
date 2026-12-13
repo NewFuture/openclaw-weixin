@@ -6,6 +6,8 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [3.3.4] - 2026-12-13
+
 ### Fixed
 
 - **Proactive delivery:** On a cache miss, a process that has not started the gateway can load persisted,
