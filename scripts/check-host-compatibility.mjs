@@ -524,7 +524,7 @@ export async function checkHostCompatibility(rootDirectory = process.cwd()) {
     const ownerConfig = { commands: { ownerAllowFrom: ["openclaw-weixin:user-allowed"] } };
     for (const rawBody of ["/exec", "/exec ask=always"]) {
       cases.push([
-        "paired prefixed owner exec command",
+        `paired prefixed owner: ${rawBody}`,
         { senderId: "user-allowed", rawBody, config: ownerConfig },
         { dropped: false, commandAuthorized: true },
       ]);

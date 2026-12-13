@@ -300,11 +300,14 @@ describe("sender access host boundary", () => {
       }),
     );
     expect(
-      commandOwnerAllowFromForHost({
-        commands: { allowFrom: { "*": ["user-a"], "openclaw-weixin": ["user-b"] }, ownerAllowFrom: ["user-a"] },
-      }),
+      commandOwnerAllowFromForHost(
+        {
+          commands: { allowFrom: { "*": ["user-a"], "openclaw-weixin": ["user-b"] }, ownerAllowFrom: ["user-a"] },
+        },
+        "account-test",
+      ),
     ).toEqual([]);
-    expect(commandOwnerAllowFromForHost({})).toBeUndefined();
+    expect(commandOwnerAllowFromForHost({}, "account-test")).toBeUndefined();
   });
 
   it("drops an ingress block without calling a missing legacy helper", async () => {
@@ -435,6 +438,12 @@ describe("sender access host boundary", () => {
     { owner: " user-owner ", allowFrom: { "openclaw-weixin": [" user-owner "] }, authorized: true },
     { owner: " user-owner ", allowFrom: { "openclaw-weixin": ["user-owner"] }, authorized: false },
     { owner: " OPENCLAW-WEIXIN: user-owner ", allowFrom: undefined, authorized: true },
+    { owner: "openclaw-wechat:user-owner", allowFrom: undefined, authorized: true },
+    { owner: "openclaw-wechat:*", allowFrom: undefined, authorized: false },
+    { owner: "account:openclaw-weixin:ACCOUNT-TEST:user-owner", allowFrom: undefined, authorized: true },
+    { owner: "account:openclaw-weixin:account-other:user-owner", allowFrom: undefined, authorized: false },
+    { owner: "account:openclaw-unrelated:account-test:user-owner", allowFrom: undefined, authorized: false },
+    { owner: "account:openclaw-weixin:account-test:*", allowFrom: undefined, authorized: false },
     { owner: "openclaw-weixin:user-owner", allowFrom: { "*": ["user-owner"] }, authorized: true },
     { owner: "user-owner", allowFrom: { "openclaw-weixin": ["openclaw-weixin:user-owner"] }, authorized: false },
     {

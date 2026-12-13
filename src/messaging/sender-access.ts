@@ -1,3 +1,4 @@
+import { normalizeAccountId, normalizeOptionalAccountId } from "openclaw/plugin-sdk/account-id";
 import {
   defineStableChannelIngressIdentity,
   type ResolvedChannelMessageIngress,
@@ -78,17 +79,32 @@ export function senderAccessFromIngress(result: ResolvedChannelMessageIngress): 
   };
 }
 
-function normalizeCommandOwnerAllowFromEntry(entry: string | number): string | number {
+function normalizeCommandOwnerAllowFromEntry(entry: string | number, accountId: string): string | number | undefined {
   if (typeof entry !== "string") return entry;
   const value = entry.trim();
-  const prefix = `${CHANNEL_ID}:`;
-  if (!value.toLowerCase().startsWith(prefix)) return entry;
+  if (/^account:/i.test(value)) {
+    const scoped = /^account:([^:]+):([^:]+):(.+)$/i.exec(value);
+    if (!scoped) return undefined;
+    const [, channel, account, sender] = scoped;
+    const senderId = sender.trim();
+    return channel.trim().toLowerCase() === CHANNEL_ID &&
+      normalizeOptionalAccountId(account) === accountId &&
+      senderId &&
+      senderId !== "*"
+      ? senderId
+      : undefined;
+  }
+  const prefix = [`${CHANNEL_ID}:`, "openclaw-wechat:"].find((prefix) => value.toLowerCase().startsWith(prefix));
+  if (!prefix) return entry;
   const senderId = value.slice(prefix.length).trim();
   // A channel prefix must not turn a literal entry into a wildcard.
   return senderId && senderId !== "*" ? senderId : entry;
 }
 
-export function commandOwnerAllowFromForHost(config: OpenClawConfig): Array<string | number> | undefined {
+export function commandOwnerAllowFromForHost(
+  config: OpenClawConfig,
+  accountId: string,
+): Array<string | number> | undefined {
   const commands = (config as { commands?: unknown }).commands;
   if (!commands || typeof commands !== "object") return undefined;
   const commandConfig = commands as CommandOwnerConfig;
@@ -99,7 +115,12 @@ export function commandOwnerAllowFromForHost(config: OpenClawConfig): Array<stri
     if (Array.isArray(channelList)) lists.push(channelList);
   }
   if (Array.isArray(commandConfig.ownerAllowFrom) && commandConfig.ownerAllowFrom.length > 0) {
-    lists.push(commandConfig.ownerAllowFrom.map(normalizeCommandOwnerAllowFromEntry));
+    const normalizedAccountId = normalizeAccountId(accountId);
+    lists.push(
+      commandConfig.ownerAllowFrom
+        .map((entry) => normalizeCommandOwnerAllowFromEntry(entry, normalizedAccountId))
+        .filter((entry) => entry !== undefined),
+    );
   }
   if (lists.length === 0) return undefined;
   return lists.reduce((current, next) => {
@@ -189,7 +210,7 @@ export async function resolveWeixinSenderAccess(
   const loadDetection = deps.loadCommandDetection ?? loadCommandDetection;
   const detection = await loadDetection();
   const storeAllowFrom = await readAllowFromStore();
-  const commandOwners = commandOwnerAllowFromForHost(params.config);
+  const commandOwners = commandOwnerAllowFromForHost(params.config, params.accountId);
   const mayAuthorizeCommand = detection.shouldComputeCommandAuthorized(params.rawBody, params.config);
   const result = await resolveIngress({
     channelId: CHANNEL_ID,
