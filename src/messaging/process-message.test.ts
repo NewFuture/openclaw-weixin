@@ -452,6 +452,46 @@ describe("processOneMessage", () => {
     });
   });
 
+  it.each(["/exec", "/exec ask=always"])("dispatches %s from a paired prefixed owner", async (command) => {
+    const { resolveWeixinSenderAccess } =
+      await vi.importActual<typeof import("./sender-access.js")>("./sender-access.js");
+    mocks.resolveSenderAccess.mockImplementationOnce((params) =>
+      resolveWeixinSenderAccess(params, { loadLegacy: async () => null }),
+    );
+    const harness = createChannelRuntimeHarness();
+    const deps = makeDeps(harness.channelRuntime);
+    deps.config = { commands: { ownerAllowFrom: [`openclaw-weixin:${SYNTHETIC_USER_ID}`] } };
+
+    await processOneMessage(makeTextMessage(command), deps);
+
+    expect(harness.mocks.dispatchReply).toHaveBeenCalledOnce();
+    expect(harness.mocks.dispatchReply.mock.calls[0]?.[0]?.ctxPayload).toMatchObject({
+      SenderId: SYNTHETIC_USER_ID,
+      CommandBody: command,
+      CommandAuthorized: true,
+    });
+  });
+
+  it("drops exec from another owner before routing, media preparation, or dispatch", async () => {
+    const { resolveWeixinSenderAccess } =
+      await vi.importActual<typeof import("./sender-access.js")>("./sender-access.js");
+    mocks.resolveSenderAccess.mockImplementationOnce((params) =>
+      resolveWeixinSenderAccess(params, { loadLegacy: async () => null }),
+    );
+    const harness = createChannelRuntimeHarness();
+    const deps = makeDeps(harness.channelRuntime);
+    deps.config = { commands: { ownerAllowFrom: ["openclaw-weixin:user-other"] } };
+
+    await processOneMessage(makeTextMessage("/exec"), deps);
+
+    expect(mocks.handleSlashCommand).not.toHaveBeenCalled();
+    expect(mocks.downloadMedia).not.toHaveBeenCalled();
+    expect(harness.mocks.resolveAgentRoute).not.toHaveBeenCalled();
+    expect(harness.mocks.buildContext).not.toHaveBeenCalled();
+    expect(harness.mocks.dispatchReply).not.toHaveBeenCalled();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+  });
+
   it("forwards a denied command authorization without dropping an admitted sender", async () => {
     const harness = createChannelRuntimeHarness();
     mocks.resolveSenderAccess.mockResolvedValue({ dropped: false, commandAuthorized: false });

@@ -78,6 +78,16 @@ export function senderAccessFromIngress(result: ResolvedChannelMessageIngress): 
   };
 }
 
+function normalizeCommandOwnerAllowFromEntry(entry: string | number): string | number {
+  if (typeof entry !== "string") return entry;
+  const value = entry.trim();
+  const prefix = `${CHANNEL_ID}:`;
+  if (!value.toLowerCase().startsWith(prefix)) return entry;
+  const senderId = value.slice(prefix.length).trim();
+  // A channel prefix must not turn a literal entry into a wildcard.
+  return senderId && senderId !== "*" ? senderId : entry;
+}
+
 export function commandOwnerAllowFromForHost(config: OpenClawConfig): Array<string | number> | undefined {
   const commands = (config as { commands?: unknown }).commands;
   if (!commands || typeof commands !== "object") return undefined;
@@ -89,7 +99,7 @@ export function commandOwnerAllowFromForHost(config: OpenClawConfig): Array<stri
     if (Array.isArray(channelList)) lists.push(channelList);
   }
   if (Array.isArray(commandConfig.ownerAllowFrom) && commandConfig.ownerAllowFrom.length > 0) {
-    lists.push(commandConfig.ownerAllowFrom);
+    lists.push(commandConfig.ownerAllowFrom.map(normalizeCommandOwnerAllowFromEntry));
   }
   if (lists.length === 0) return undefined;
   return lists.reduce((current, next) => {

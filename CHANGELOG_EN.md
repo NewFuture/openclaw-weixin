@@ -6,6 +6,14 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Command authorization:** Match `openclaw-weixin:<sender-id>` owner entries
+  against the native sender ID before applying command-list restrictions on
+  ingress-based hosts. Paired owners can reach host `/exec` handling without
+  removing the channel prefix; account pairing, Exec policy, and approval
+  requirements remain unchanged.
+
 ## [3.3.4] - 2026-12-13
 
 ### Fixed
