@@ -4,6 +4,7 @@ import path from "node:path";
 import { normalizeAccountId } from "openclaw/plugin-sdk/account-id";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/core";
 
+import { writeJsonFileAtomic } from "../storage/atomic-json.js";
 import { resolveStateDir } from "../storage/state-dir.js";
 import { logger } from "../util/logger.js";
 import { redactError } from "../util/redact.js";
@@ -63,15 +64,6 @@ export function listIndexedWeixinAccountIds(): string[] {
  * Must never become a durable runtime / credential alias.
  */
 export const HOST_DEFAULT_ACCOUNT_ID = "default";
-
-/** Atomically replace a JSON file (temp + rename) so mid-write failures keep the previous file. */
-function writeJsonFileAtomic(filePath: string, value: unknown): void {
-  const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(value, null, 2), "utf-8");
-  fs.renameSync(tmpPath, filePath);
-}
 
 /** Replace the persistent account index in a single atomic write. */
 function writeAccountIndex(accountIds: string[]): void {

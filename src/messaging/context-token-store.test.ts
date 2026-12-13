@@ -99,17 +99,7 @@ describe("context-token-store", () => {
   });
 
   it("uses the only eligible persisted token for a cold outbound send", async () => {
-    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}"));
-    const { registerWeixinAccountId, saveWeixinAccount } = await import("../auth/accounts.js");
-    for (const id of ["account-a", "account-b"]) {
-      registerWeixinAccountId(id);
-      saveWeixinAccount(id, { token: `bot-token-${id}`, baseUrl: "https://api.example.test" });
-    }
-    writeAccountFile("account-a", { "other-user@im.wechat": "context-a" });
-    writeAccountFile("account-b", { "User-Test@im.wechat": "context-b" });
-    const { weixinPlugin } = await import("../channel.js");
-    const sendText = weixinPlugin.outbound?.sendText;
-    if (!sendText) throw new Error("Weixin outbound.sendText is missing");
+    const { sendText, fetch } = await prepareColdOutbound();
     const to = "user-test@im.wechat";
 
     await expect(sendText({ cfg: {}, to, text: "hello" })).resolves.toMatchObject({ channel: "openclaw-weixin" });
@@ -121,6 +111,30 @@ describe("context-token-store", () => {
     expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toMatchObject({
       msg: { to_user_id: to, context_token: "context-b" },
     });
+  });
+
+  it.each(["invalid JSON", "EACCES"])("refuses to infer a sender when a candidate has %s", async (failure) => {
+    const { sendText, fetch } = await prepareColdOutbound();
+    const badFile = accountFilePath("account-a");
+    if (failure === "invalid JSON") {
+      fs.writeFileSync(badFile, "{invalid");
+    } else {
+      const read = fs.readFileSync.bind(fs);
+      vi.spyOn(fs, "readFileSync").mockImplementation((file, options) => {
+        if (file === badFile) throw Object.assign(new Error("synthetic filesystem error"), { code: "EACCES" });
+        return read(file, options);
+      });
+    }
+
+    await expect(sendText({ cfg: {}, to: "user-test@im.wechat", text: "hello" })).rejects.toThrow(
+      "cannot determine which account to use",
+    );
+    expect(fetch).not.toHaveBeenCalled();
+
+    await expect(
+      sendText({ cfg: {}, to: "user-test@im.wechat", text: "hello", accountId: "account-b" }),
+    ).resolves.toMatchObject({ channel: "openclaw-weixin" });
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it("keeps all matches when inference finds both cached and persisted tokens", async () => {
@@ -147,6 +161,49 @@ describe("context-token-store", () => {
     expect(store.getContextToken("account-a", "user-b")).toBe("token-b");
     expect(store.getContextToken("account-a", "user-a")).toBe("token-fresh");
     expect(readAccountFile("account-a")).toEqual(onDisk);
+  });
+
+  it("does not cache an unrelated recipient during an on-demand lookup", async () => {
+    writeAccountFile("account-a", { "user-a": "token-a", "USER-B": "token-old" });
+    const store = await loadStore();
+    expect(store.getContextToken("account-a", "user-a")).toBe("token-a");
+
+    writeAccountFile("account-a", { "user-a": "token-a", "USER-B": "token-new" });
+
+    expect(store.getContextToken("account-a", "user-b")).toBe("token-new");
+  });
+
+  it("keeps the previous complete snapshot visible until a gateway write is renamed", async () => {
+    const reader = await loadStore();
+    vi.resetModules();
+    const gateway = await loadStore();
+    gateway.setContextToken("account-a", "user-a", "token-old");
+    const rename = fs.renameSync.bind(fs);
+    let tokenDuringWrite: string | undefined;
+    vi.spyOn(fs, "renameSync").mockImplementationOnce((from, to) => {
+      tokenDuringWrite = reader.getContextToken("account-a", "user-a");
+      rename(from, to);
+    });
+
+    gateway.setContextToken("account-a", "user-a", "token-new");
+
+    expect(tokenDuringWrite).toBe("token-old");
+    expect(readAccountFile("account-a")).toEqual({ "user-a": "token-new" });
+  });
+
+  it("keeps the previous snapshot and removes temporary state when replacement fails", async () => {
+    const gateway = await loadStore();
+    gateway.setContextToken("account-a", "user-a", "token-old");
+    vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("synthetic filesystem error"), { code: "EACCES" });
+    });
+
+    gateway.setContextToken("account-a", "user-a", "token-new");
+
+    expect(gateway.getContextToken("account-a", "user-a")).toBe("token-new");
+    expect(readAccountFile("account-a")).toEqual({ "user-a": "token-old" });
+    expect(fs.readdirSync(path.dirname(accountFilePath("account-a")))).toEqual(["account-a.context-tokens.json"]);
+    expect(mocks.logger.warn).toHaveBeenCalledWith(expect.stringContaining("persistContextTokens: failed"));
   });
 
   it("keeps identical user IDs isolated across accounts on disk and in memory", async () => {
@@ -205,7 +262,7 @@ describe("context-token-store", () => {
     expect(store.getContextToken("account-missing", "0")).toBeUndefined();
     expect(mocks.logger.warn).not.toHaveBeenCalled();
     expect(store.getContextToken("account-invalid", "0")).toBeUndefined();
-    expect(mocks.logger.warn).toHaveBeenCalledWith(expect.stringContaining("restoreContextTokens: failed"));
+    expect(mocks.logger.warn).toHaveBeenCalledWith(expect.stringContaining("getContextToken: failed"));
     const warnings = mocks.logger.warn.mock.calls.flat().join(" ");
     expect(warnings).not.toContain("account-invalid");
     expect(warnings).not.toContain("invalid-token");
@@ -248,6 +305,20 @@ describe("context-token-store", () => {
     expect(warnings).not.toContain(privatePayload);
   });
 });
+
+async function prepareColdOutbound() {
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}"));
+  const { registerWeixinAccountId, saveWeixinAccount } = await import("../auth/accounts.js");
+  for (const id of ["account-a", "account-b"]) {
+    registerWeixinAccountId(id);
+    saveWeixinAccount(id, { token: `bot-token-${id}`, baseUrl: "https://api.example.test" });
+  }
+  writeAccountFile("account-b", { "User-Test@im.wechat": "context-b" });
+  const { weixinPlugin } = await import("../channel.js");
+  const sendText = weixinPlugin.outbound?.sendText;
+  if (!sendText) throw new Error("Weixin outbound.sendText is missing");
+  return { sendText, fetch };
+}
 
 async function loadStore(): Promise<typeof import("./inbound.js")> {
   return import("./inbound.js");
