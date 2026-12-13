@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 
 const PLUGIN_ID = "openclaw-weixin";
 const COMMAND_TIMEOUT_MS = 600_000;
+const CLAWHUB_RISK_ACKNOWLEDGEMENT_ARG = "--acknowledge-clawhub-risk";
 const ISOLATED_ENVIRONMENT_VARIABLES = new Set([
   "CLAWHUB_AUTH_TOKEN",
   "CLAWHUB_CONFIG_PATH",
@@ -70,18 +71,33 @@ function sanitizedCommandDiagnostic(result) {
   if (/not installed|not tracked|not updateable/.test(output)) {
     return "missing install record";
   }
-  if (/registry|network|download|fetch|resolve|econn|etimedout|enotfound/.test(output)) {
-    return "registry request failure";
+  if (/integrity|checksum|digest mismatch/.test(output)) {
+    return "artifact integrity failure";
+  }
+  if (output.includes(`cancelled; rerun with ${CLAWHUB_RISK_ACKNOWLEDGEMENT_ARG}`)) {
+    return "ClawHub risk acknowledgement required";
+  }
+  if (
+    /security policy|install policy|installpolicy|trust check|acknowledge-clawhub-risk|clawhub blocked/.test(output)
+  ) {
+    return "install policy or trust failure";
   }
   if (/incompatib|requires.*(?:openclaw|node)|unsupported.*(?:host|version)/.test(output)) {
     return "host compatibility failure";
   }
+  if (/registry|network|download|fetch|resolve|econn|etimedout|enotfound/.test(output)) {
+    return "registry request failure";
+  }
   return "unclassified command failure";
 }
 
-function capabilityAcceptanceArgs(rootDirectory, command, env) {
+function commandAcceptanceArgs(rootDirectory, command, env, target) {
   const help = runOpenClaw(rootDirectory, ["plugins", command, "--help"], env, `${command} command help`);
-  return help.includes("--accept-capabilities") ? ["--accept-capabilities"] : [];
+  const args = help.includes("--accept-capabilities") ? ["--accept-capabilities"] : [];
+  if (target.name === "ClawHub" && help.includes(CLAWHUB_RISK_ACKNOWLEDGEMENT_ARG)) {
+    args.push(CLAWHUB_RISK_ACKNOWLEDGEMENT_ARG);
+  }
+  return args;
 }
 
 function findPluginRecord(value) {
@@ -150,15 +166,15 @@ export function isolatedEnvironment(stateDirectory, parentEnvironment = process.
 
 async function checkInstallUpdateForTarget(rootDirectory, hostVersion, target) {
   const stateDirectory = await mkdtemp(path.join(tmpdir(), "openclaw-weixin-install-update-"));
-  const env = isolatedEnvironment(stateDirectory);
 
   try {
-    const installCapabilityArgs = capabilityAcceptanceArgs(rootDirectory, "install", env);
-    const updateCapabilityArgs = capabilityAcceptanceArgs(rootDirectory, "update", env);
+    const env = isolatedEnvironment(stateDirectory);
+    const installArgs = commandAcceptanceArgs(rootDirectory, "install", env, target);
+    const updateArgs = commandAcceptanceArgs(rootDirectory, "update", env, target);
 
-    runOpenClaw(rootDirectory, [...target.args, ...installCapabilityArgs], env, `${target.name} install`);
+    runOpenClaw(rootDirectory, [...target.args, ...installArgs], env, `${target.name} install`);
     assertPluginInstalled(rootDirectory, env, `${target.name} install`);
-    runOpenClaw(rootDirectory, ["plugins", "update", PLUGIN_ID, ...updateCapabilityArgs], env, `${target.name} update`);
+    runOpenClaw(rootDirectory, ["plugins", "update", PLUGIN_ID, ...updateArgs], env, `${target.name} update`);
     assertPluginInstalled(rootDirectory, env, `${target.name} update`);
     console.log(`Validated ${target.name} install and update with OpenClaw ${hostVersion}`);
   } finally {
@@ -166,7 +182,11 @@ async function checkInstallUpdateForTarget(rootDirectory, hostVersion, target) {
   }
 }
 
-export async function checkPluginInstallUpdate(rootDirectory = process.cwd()) {
+export async function checkPluginInstallUpdate(source, rootDirectory = process.cwd()) {
+  const target = INSTALL_TARGETS.find(({ name }) => name.toLowerCase() === source);
+  if (!target) {
+    throw new PluginLifecycleCheckFailure("expected source: npm or clawhub");
+  }
   const hostPackage = JSON.parse(
     await readFile(path.join(rootDirectory, "node_modules", "openclaw", "package.json"), "utf8"),
   );
@@ -175,9 +195,7 @@ export async function checkPluginInstallUpdate(rootDirectory = process.cwd()) {
     throw new PluginLifecycleCheckFailure(`expected OpenClaw ${expectedVersion}, found ${hostPackage.version}`);
   }
 
-  for (const target of INSTALL_TARGETS) {
-    await checkInstallUpdateForTarget(rootDirectory, hostPackage.version, target);
-  }
+  await checkInstallUpdateForTarget(rootDirectory, hostPackage.version, target);
 }
 
 export function formatCheckFailure(error) {
@@ -190,7 +208,7 @@ export function formatCheckFailure(error) {
 const invokedPath = process.argv[1] ? pathToFileURL(path.resolve(process.argv[1])).href : undefined;
 if (import.meta.url === invokedPath) {
   try {
-    await checkPluginInstallUpdate();
+    await checkPluginInstallUpdate(process.argv[2]);
   } catch (error) {
     console.error(formatCheckFailure(error));
     process.exitCode = 1;

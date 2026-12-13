@@ -1,12 +1,23 @@
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  checkPluginInstallUpdate,
   formatCheckFailure,
   isolatedEnvironment,
   PluginLifecycleCheckFailure,
 } from "./check-plugin-install-update.mjs";
+
+vi.mock("node:child_process", () => ({ spawnSync: vi.fn() }));
+
+const dnsFailure = "fetch failed | getaddrinfo ENOTFOUND clawhub.ai | ENOTFOUND";
+const acknowledgeRisk = "--acknowledge-clawhub-risk";
+const currentHelp = "--accept-capabilities\n--acknowledge-install-policy-warning";
 
 describe("plugin install and update check isolation", () => {
   it("removes inherited host, package, and credential configuration", () => {
@@ -33,6 +44,7 @@ describe("plugin install and update check isolation", () => {
       NPM_CONFIG_GLOBALCONFIG: path.join("temporary-state", "npmrc-global"),
       NPM_CONFIG_REGISTRY: "https://registry.npmjs.org/",
       NPM_CONFIG_USERCONFIG: path.join("temporary-state", "npmrc"),
+      OPENCLAW_OAUTH_DIR: path.join("temporary-state", "oauth"),
       PATH: "synthetic-path",
     });
     expect(environment.CLAWHUB_TOKEN).toBeUndefined();
@@ -53,5 +65,127 @@ describe("plugin install and update check isolation", () => {
     expect(formatCheckFailure(new PluginLifecycleCheckFailure("npm update exited with status 1"))).toBe(
       "Plugin lifecycle check failed: npm update exited with status 1",
     );
+  });
+});
+
+describe("per-registry plugin lifecycle check", () => {
+  let root;
+  let commands;
+
+  function fakeCli(run = () => undefined, help = {}) {
+    vi.mocked(spawnSync).mockImplementation((_node, [, ...args], { cwd, env }) => {
+      const [, command, target] = args;
+      commands.push({ command, target, args, cwd });
+      expect(env.OPENCLAW_OAUTH_DIR).toBe(path.join(cwd, "oauth"));
+      const ok = (stdout = "") => ({ status: 0, stdout, stderr: "" });
+      if (target === "--help") return ok(help[command] ?? currentHelp);
+      if (command === "list") return ok('{"plugins":[{"id":"openclaw-weixin","status":"loaded"}]}');
+      return run(command, args) ?? ok();
+    });
+  }
+
+  const failed = (stderr, stdout = "") => ({ status: 1, stderr, stdout });
+
+  beforeEach(async () => {
+    root = await mkdtemp(path.join(tmpdir(), "weixin-lifecycle-test-"));
+    const host = path.join(root, "node_modules", "openclaw");
+    await mkdir(host, { recursive: true });
+    await writeFile(path.join(host, "package.json"), '{"version":"2026.7.35"}');
+    vi.stubEnv("OPENCLAW_EXPECTED_VERSION", "2026.7.35");
+    commands = [];
+    vi.spyOn(console, "log").mockImplementation(() => {});
+  });
+
+  afterEach(async () => {
+    const stateDirectories = new Set(commands.map(({ cwd }) => cwd));
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    vi.mocked(spawnSync).mockReset();
+    await rm(root, { recursive: true, force: true });
+    for (const cwd of stateDirectories) expect(existsSync(cwd)).toBe(false);
+  });
+
+  it("runs npm alone, preserving the forced install, update, and load assertions", async () => {
+    fakeCli(undefined, {
+      install: `${currentHelp}\n${acknowledgeRisk}`,
+      update: `${currentHelp}\n${acknowledgeRisk}`,
+    });
+
+    await checkPluginInstallUpdate("npm", root);
+
+    expect(commands.map(({ args }) => args)).toEqual([
+      ["plugins", "install", "--help"],
+      ["plugins", "update", "--help"],
+      ["plugins", "install", "npm:openclaw-weixin", "--force", "--accept-capabilities"],
+      ["plugins", "list", "--json"],
+      ["plugins", "update", "openclaw-weixin", "--accept-capabilities"],
+      ["plugins", "list", "--json"],
+    ]);
+  });
+
+  it.each([
+    { install: true, update: true },
+    { install: false, update: false },
+    { install: false, update: true },
+  ])("acknowledges ClawHub warnings only for commands that support it (%j)", async (supported) => {
+    const flags = (command) => (supported[command] ? [acknowledgeRisk] : ["--accept-capabilities"]);
+    fakeCli(
+      (command, args) => {
+        if (supported[command] && !args.includes(acknowledgeRisk)) {
+          const phase = command === "install" ? "Install" : "Update";
+          return failed(`${phase} cancelled; rerun with ${acknowledgeRisk} to continue after reviewing the warning.`);
+        }
+      },
+      {
+        install: supported.install ? acknowledgeRisk : currentHelp,
+        update: supported.update ? acknowledgeRisk : currentHelp,
+      },
+    );
+
+    await checkPluginInstallUpdate("clawhub", root);
+
+    expect(commands.map(({ args }) => args)).toEqual([
+      ["plugins", "install", "--help"],
+      ["plugins", "update", "--help"],
+      ["plugins", "install", "clawhub:openclaw-wechat", ...flags("install")],
+      ["plugins", "list", "--json"],
+      ["plugins", "update", "openclaw-weixin", ...flags("update")],
+      ["plugins", "list", "--json"],
+    ]);
+  });
+
+  it.each([
+    ["install", dnsFailure, "registry request failure"],
+    [
+      "install",
+      `Install cancelled; rerun with ${acknowledgeRisk} to continue after reviewing the warning.`,
+      "ClawHub risk acknowledgement required",
+    ],
+    ["install", "ClawHub blocked this release; install was not started.", "install policy or trust failure"],
+    ["update", "ClawHub release trust check failed: synthetic detail", "install policy or trust failure"],
+    ["update", "ClawHub download rejected: archive integrity mismatch", "artifact integrity failure"],
+  ])("fails the ClawHub lifecycle on a %s error (%s)", async (phase, diagnostic, category) => {
+    fakeCli((command) => (command === phase ? failed(diagnostic) : undefined), {
+      install: acknowledgeRisk,
+      update: acknowledgeRisk,
+    });
+
+    await expect(checkPluginInstallUpdate("clawhub", root)).rejects.toThrow(
+      `ClawHub ${phase} exited with status 1 (${category})`,
+    );
+    expect(commands.filter(({ target }) => target === "clawhub:openclaw-wechat")).toHaveLength(1);
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Validated"));
+  });
+
+  it("does not confuse a subprocess timeout with a ClawHub request timeout", async () => {
+    fakeCli(() => ({ ...failed(dnsFailure), error: { code: "ETIMEDOUT" } }));
+
+    await expect(checkPluginInstallUpdate("clawhub", root)).rejects.toThrow("did not finish before the 600s timeout");
+    expect(commands.filter(({ target }) => target === "clawhub:openclaw-wechat")).toHaveLength(1);
+  });
+
+  it("requires an explicit supported source", async () => {
+    await expect(checkPluginInstallUpdate(undefined, root)).rejects.toThrow("expected source: npm or clawhub");
+    expect(spawnSync).not.toHaveBeenCalled();
   });
 });
