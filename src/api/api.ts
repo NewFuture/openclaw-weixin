@@ -550,6 +550,11 @@ export async function sendMessage(params: WeixinApiOptions & { body: SendMessage
     timeoutMs: params.timeoutMs ?? DEFAULT_API_TIMEOUT_MS,
     label: "sendMessage",
   });
+  if (rawText.trim() === "") {
+    throw Object.assign(new Error("sendMessage: empty response body after HTTP success"), {
+      code: "WEIXIN_SEND_EMPTY_RESPONSE",
+    });
+  }
   const resp: SendMessageResp = JSON.parse(rawText);
   if (resp.ret && resp.ret !== 0) {
     throw new Error(describeSendMessageFailure(resp, params.body));

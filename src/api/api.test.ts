@@ -321,6 +321,23 @@ describe("getUploadUrl", () => {
 });
 
 describe("sendMessage", () => {
+  it.each(["", " \t\r\n"])("rejects a blank HTTP 200 response %j with a diagnostic code", async (body) => {
+    mockFetch.mockResolvedValueOnce(new Response(body));
+
+    await expect(sendMessage({ baseUrl: "https://api.example.com/", body: { msg: {} } })).rejects.toMatchObject({
+      message: expect.stringContaining("empty response body"),
+      code: "WEIXIN_SEND_EMPTY_RESPONSE",
+    });
+    expect(mockFetch).toHaveBeenCalledOnce();
+  });
+
+  it("preserves the parse error for nonempty malformed JSON", async () => {
+    mockFetch.mockResolvedValueOnce(new Response("{"));
+    await expect(sendMessage({ baseUrl: "https://api.example.com/", body: { msg: {} } })).rejects.toBeInstanceOf(
+      SyntaxError,
+    );
+  });
+
   it.each([{}, { ret: 0 }, { errcode: 0 }, { ret: 0, errcode: 0 }])(
     "succeeds on an HTTP 200 success envelope %j",
     async (response) => {
@@ -361,8 +378,8 @@ describe("sendMessage", () => {
     expect(mockFetch).toHaveBeenCalledOnce();
   });
 
-  it("throws on non-ok response", async () => {
-    mockFetch.mockResolvedValueOnce(mockResponse("error", 403, false));
+  it("preserves the HTTP error for a blank non-ok response", async () => {
+    mockFetch.mockResolvedValueOnce(new Response("", { status: 403 }));
     await expect(sendMessage({ baseUrl: "https://api.example.com/", body: { msg: {} } })).rejects.toThrow(
       "sendMessage 403",
     );
