@@ -302,9 +302,29 @@ export function classifyFetchError(err: unknown): {
   return { type: "unknown", description: "network request failed" };
 }
 
+async function discardResponseBody(res: Response, label: string): Promise<void> {
+  try {
+    await res.body?.cancel();
+  } catch (err) {
+    logger.debug(`${label}: failed to discard response body: ${redactError(err)}`);
+  }
+}
+
+async function readApiResponse(res: Response, label: string): Promise<string> {
+  if (!res.ok) {
+    logger.debug(`${label} status=${res.status}`);
+    // The HTTP status is already known; cleanup must not delay or replace it.
+    void discardResponseBody(res, label);
+    throw new Error(`${label} ${res.status}`);
+  }
+  const rawText = await res.text();
+  logger.debug(`${label} status=${res.status} bodyBytes=${Buffer.byteLength(rawText)}`);
+  return rawText;
+}
+
 /**
  * GET fetch wrapper: send a GET request to a Weixin API endpoint.
- * When `timeoutMs` is set, the request is aborted after that many milliseconds.
+ * A positive `timeoutMs` covers both response headers and reading the successful body.
  * Query parameters should already be encoded in `endpoint`.
  * Returns the raw response text on success; throws on HTTP error or (if used) timeout abort.
  */
@@ -328,20 +348,15 @@ export async function apiGetFetch(params: {
       headers: hdrs,
       ...(controller ? { signal: controller.signal } : {}),
     });
-    if (t !== undefined) clearTimeout(t);
-    const rawText = await res.text();
-    logger.debug(`${params.label} status=${res.status} bodyBytes=${Buffer.byteLength(rawText)}`);
-    if (!res.ok) {
-      throw new Error(`${params.label} ${res.status}`);
-    }
-    return rawText;
+    return await readApiResponse(res, params.label);
   } catch (err) {
-    if (t !== undefined) clearTimeout(t);
     const classified = classifyFetchError(err);
     logger.error(
       `${params.label}: GET fetch failed url=${redactUrl(url.toString())} timeoutMs=${timeoutMs ?? "none"} type=${classified.type} description=${classified.description}${classified.code ? ` code=${classified.code}` : ""} error=${redactError(err)}`,
     );
     throw err;
+  } finally {
+    if (t !== undefined) clearTimeout(t);
   }
 }
 
@@ -375,8 +390,8 @@ function combineAbortSignals(params: { internal?: AbortController; external?: Ab
 
 /**
  * Common fetch wrapper: POST JSON to a Weixin API endpoint.
- * When `timeoutMs` is provided, the request is aborted after that many milliseconds.
- * When omitted, no client-side timeout is applied (relies on OS/TCP stack).
+ * When provided, `timeoutMs` covers both response headers and reading the successful body.
+ * When omitted, no plugin deadline is applied.
  * Returns the raw response text on success; throws on HTTP error or timeout.
  *
  * When `abortSignal` is provided, an external abort (e.g. gateway channel stop)
@@ -412,21 +427,15 @@ export async function apiPostFetch(params: {
       body: params.body,
       ...(signal ? { signal } : {}),
     });
-    if (t !== undefined) clearTimeout(t);
-    const rawText = await res.text();
-    logger.debug(`${params.label} status=${res.status} bodyBytes=${Buffer.byteLength(rawText)}`);
-    if (!res.ok) {
-      throw new Error(`${params.label} ${res.status}`);
-    }
-    return rawText;
+    return await readApiResponse(res, params.label);
   } catch (err) {
-    if (t !== undefined) clearTimeout(t);
     const classified = classifyFetchError(err);
     logger.error(
       `${params.label}: POST fetch failed url=${redactUrl(url.toString())} timeoutMs=${params.timeoutMs ?? "none"} type=${classified.type} description=${classified.description}${classified.code ? ` code=${classified.code}` : ""} error=${redactError(err)}`,
     );
     throw err;
   } finally {
+    if (t !== undefined) clearTimeout(t);
     cleanup();
   }
 }
@@ -434,7 +443,7 @@ export async function apiPostFetch(params: {
 /**
  * Long-poll getUpdates. Server should hold the request until new messages or timeout.
  *
- * On client-side timeout (no server response within timeoutMs), returns an empty response
+ * On client-side timeout (headers or body incomplete at timeoutMs), returns an empty response
  * with ret=0 so the caller can simply retry. This is normal for long-poll.
  */
 export async function getUpdates(
