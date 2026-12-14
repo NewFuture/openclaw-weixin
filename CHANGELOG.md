@@ -6,6 +6,14 @@
 
 ## [未发布]
 
+### 修复
+
+- **命令鉴权：** 在使用 ingress 的宿主上，先将 `openclaw-weixin:<sender-id>` 格式的
+  所有者配置与原始发送者 ID 对齐，再应用命令名单限制。已配对的所有者无需删除通道前缀
+  即可进入宿主的 `/exec` 处理流程。也支持 `openclaw-wechat:` 别名；在支持账号限定
+  所有者的宿主上，`account:openclaw-weixin:<account-id>:<sender-id>` 仅匹配接收账号的主 ID 或绑定别名。
+  账号配对要求、Exec 策略和审批要求均保持不变。
+
 ## [3.3.4] - 2026-12-13
 
 ### 修复

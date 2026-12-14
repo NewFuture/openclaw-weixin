@@ -300,11 +300,14 @@ describe("sender access host boundary", () => {
       }),
     );
     expect(
-      commandOwnerAllowFromForHost({
-        commands: { allowFrom: { "*": ["user-a"], "openclaw-weixin": ["user-b"] }, ownerAllowFrom: ["user-a"] },
-      }),
+      commandOwnerAllowFromForHost(
+        {
+          commands: { allowFrom: { "*": ["user-a"], "openclaw-weixin": ["user-b"] }, ownerAllowFrom: ["user-a"] },
+        },
+        "account-test",
+      ),
     ).toEqual([]);
-    expect(commandOwnerAllowFromForHost({})).toBeUndefined();
+    expect(commandOwnerAllowFromForHost({}, "account-test")).toBeUndefined();
   });
 
   it("drops an ingress block without calling a missing legacy helper", async () => {
@@ -410,6 +413,110 @@ describe("sender access host boundary", () => {
     expect(emptyStoreCommand).toEqual({ dropped: true, commandAuthorized: false });
     expect(emptyStoreRestricted).toEqual({ dropped: true, commandAuthorized: false });
     expect(restricted).toEqual({ dropped: true, commandAuthorized: false });
+  });
+
+  it.each(["/exec", "/exec ask=always"])(
+    "admits a paired prefixed owner for %s on the installed host",
+    async (rawBody) => {
+      await expect(
+        resolveWeixinSenderAccess(
+          {
+            accountId: "account-test",
+            senderId: "user-owner",
+            rawBody,
+            config: { commands: { ownerAllowFrom: ["openclaw-weixin:user-owner"] } },
+            readAllowFromStore: async () => ["user-owner"],
+          },
+          { loadLegacy: async () => null },
+        ),
+      ).resolves.toEqual({ dropped: false, commandAuthorized: true });
+    },
+  );
+
+  it.each<{ owner: string; allowFrom: Record<string, string[]> | undefined; authorized: boolean }>([
+    { owner: "user-owner", allowFrom: undefined, authorized: true },
+    { owner: " user-owner ", allowFrom: { "openclaw-weixin": [" user-owner "] }, authorized: true },
+    { owner: " user-owner ", allowFrom: { "openclaw-weixin": ["user-owner"] }, authorized: false },
+    { owner: " OPENCLAW-WEIXIN: user-owner ", allowFrom: undefined, authorized: true },
+    { owner: "openclaw-wechat:user-owner", allowFrom: undefined, authorized: true },
+    { owner: "openclaw-wechat:*", allowFrom: undefined, authorized: false },
+    { owner: "account:openclaw-weixin:ACCOUNT-TEST:user-owner", allowFrom: undefined, authorized: true },
+    { owner: "account:openclaw-weixin:account-other:user-owner", allowFrom: undefined, authorized: false },
+    { owner: "account:openclaw-unrelated:account-test:user-owner", allowFrom: undefined, authorized: false },
+    { owner: "account:openclaw-weixin:account-test:*", allowFrom: undefined, authorized: false },
+    { owner: "openclaw-weixin:user-owner", allowFrom: { "*": ["user-owner"] }, authorized: true },
+    { owner: "user-owner", allowFrom: { "openclaw-weixin": ["openclaw-weixin:user-owner"] }, authorized: false },
+    {
+      owner: "openclaw-weixin:user-owner",
+      allowFrom: { "*": ["user-other"], "openclaw-weixin": ["user-owner"] },
+      authorized: true,
+    },
+    {
+      owner: "openclaw-weixin:user-owner",
+      allowFrom: { "*": ["user-owner"], "openclaw-weixin": ["user-other"] },
+      authorized: false,
+    },
+    { owner: "openclaw-weixin:user-owner", allowFrom: { "openclaw-weixin": [] }, authorized: false },
+    { owner: "openclaw-weixin:user-owner", allowFrom: { "*": ["*"] }, authorized: false },
+    { owner: "openclaw-weixin:user-other", allowFrom: undefined, authorized: false },
+    { owner: "openclaw-unrelated:user-owner", allowFrom: undefined, authorized: false },
+    { owner: "openclaw-weixin:User-Owner", allowFrom: undefined, authorized: false },
+    { owner: "openclaw-weixin:", allowFrom: undefined, authorized: false },
+    { owner: "openclaw-weixin:*", allowFrom: undefined, authorized: false },
+    { owner: "*", allowFrom: undefined, authorized: true },
+  ])("preserves command restrictions for $owner with $allowFrom", async ({ owner, allowFrom, authorized }) => {
+    await expect(
+      resolveWeixinSenderAccess(
+        {
+          accountId: "account-test",
+          senderId: "user-owner",
+          rawBody: "/exec",
+          config: { commands: { ownerAllowFrom: [owner], allowFrom } },
+          readAllowFromStore: async () => ["user-owner"],
+        },
+        { loadLegacy: async () => null },
+      ),
+    ).resolves.toEqual({ dropped: !authorized, commandAuthorized: authorized });
+  });
+
+  it("keeps ordinary chat from a paired non-owner admitted", async () => {
+    await expect(
+      resolveWeixinSenderAccess(
+        {
+          accountId: "account-test",
+          senderId: "user-paired",
+          rawBody: "hello",
+          config: { commands: { ownerAllowFrom: ["openclaw-weixin:user-owner"] } },
+          readAllowFromStore: async () => ["user-paired"],
+        },
+        { loadLegacy: async () => null },
+      ),
+    ).resolves.toEqual({ dropped: false, commandAuthorized: false });
+  });
+
+  it("does not grant a prefixed owner admission through another account's pairing store", async () => {
+    const stateDir = await mkdtemp(path.join(tmpdir(), "weixin-command-owner-"));
+    vi.stubEnv("OPENCLAW_STATE_DIR", stateDir);
+    vi.stubEnv("OPENCLAW_OAUTH_DIR", path.join(stateDir, "credentials"));
+    try {
+      await registerUserInFrameworkStore({ accountId: "account-paired", userId: "user-owner" });
+      const resolveAccess = (accountId: string) =>
+        resolveWeixinSenderAccess(
+          {
+            accountId,
+            senderId: "user-owner",
+            rawBody: "/exec",
+            config: { commands: { ownerAllowFrom: ["openclaw-weixin:user-owner"] } },
+          },
+          { loadLegacy: async () => null },
+        );
+
+      await expect(resolveAccess("account-paired")).resolves.toEqual({ dropped: false, commandAuthorized: true });
+      await expect(resolveAccess("account-unpaired")).resolves.toEqual({ dropped: true, commandAuthorized: false });
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(stateDir, { recursive: true, force: true });
+    }
   });
 
   it("fails closed when a legacy host does not provide the command runtime", async () => {

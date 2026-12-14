@@ -91,8 +91,10 @@ export async function processOneMessage(full: WeixinMessage, deps: ProcessMessag
   const textBody = extractTextBody(full.item_list);
   const rawBody = textBody.trim() || bodyFromItemList(full.item_list).trim();
   const senderId = full.from_user_id ?? "";
-  const { commandAuthorized, dropped } = await resolveWeixinSenderAccess({
+  const routeAccountId = deps.routeAccountId?.trim() || deps.accountId;
+  const { commandAuthorized, dropped, commandAccountId } = await resolveWeixinSenderAccess({
     accountId: deps.accountId,
+    routeAccountId,
     senderId,
     rawBody,
     config: deps.config,
@@ -134,7 +136,6 @@ export async function processOneMessage(full: WeixinMessage, deps: ProcessMessag
     );
   }
 
-  const routeAccountId = deps.routeAccountId?.trim() || deps.accountId;
   const route = deps.channelRuntime.routing.resolveAgentRoute({
     cfg: deps.config,
     channel: "openclaw-weixin",
@@ -248,7 +249,7 @@ export async function processOneMessage(full: WeixinMessage, deps: ProcessMessag
   };
   const finalized = deps.channelRuntime.inbound.buildContext({
     channel: "openclaw-weixin",
-    accountId: deps.accountId,
+    accountId: commandAccountId ?? deps.accountId,
     from: ctx.From,
     sender: { id: senderId },
     conversation: { kind: "direct", id: ctx.To },

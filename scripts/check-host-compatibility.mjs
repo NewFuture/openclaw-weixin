@@ -520,6 +520,41 @@ export async function checkHostCompatibility(rootDirectory = process.cwd()) {
       { dropped: true, commandAuthorized: false },
     ],
   ];
+  if (!legacyCommandAuth) {
+    const ownerConfig = { commands: { ownerAllowFrom: ["openclaw-weixin:user-allowed"] } };
+    for (const rawBody of ["/exec", "/exec ask=always"]) {
+      cases.push([
+        `paired prefixed owner: ${rawBody}`,
+        { senderId: "user-allowed", rawBody, config: ownerConfig },
+        { dropped: false, commandAuthorized: true },
+      ]);
+    }
+    cases.push(
+      [
+        "equivalent owner and command allowlist identities",
+        {
+          senderId: "user-allowed",
+          rawBody: "/exec",
+          config: { commands: { ...ownerConfig.commands, allowFrom: { "openclaw-weixin": ["user-allowed"] } } },
+        },
+        { dropped: false, commandAuthorized: true },
+      ],
+      [
+        "foreign channel owner",
+        {
+          senderId: "user-allowed",
+          rawBody: "/exec",
+          config: { commands: { ownerAllowFrom: ["openclaw-unrelated:user-allowed"] } },
+        },
+        { dropped: true, commandAuthorized: false },
+      ],
+      [
+        "unpaired prefixed owner",
+        { senderId: "user-allowed", rawBody: "/exec", config: ownerConfig, readAllowFromStore: async () => [] },
+        { dropped: true, commandAuthorized: false },
+      ],
+    );
+  }
   for (const [label, input, expected] of cases) {
     const actual = await resolveWeixinSenderAccess({ ...accessParams, ...input });
     if (!isDeepStrictEqual(actual, expected)) {

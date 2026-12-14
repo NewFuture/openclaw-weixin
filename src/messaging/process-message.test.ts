@@ -1,4 +1,5 @@
 import type { createTypingCallbacks } from "openclaw/plugin-sdk/channel-outbound";
+import { resolveCommandAuthorizationAsync } from "openclaw/plugin-sdk/command-auth-native";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { REFERENCED_IMAGE_MESSAGE } from "../../test/fixtures/inbound-messages.js";
 import { createChannelRuntimeHarness, deliverInboundReply } from "../../test/helpers/channel-runtime.js";
@@ -449,6 +450,90 @@ describe("processOneMessage", () => {
     expect(harness.mocks.dispatchReply.mock.calls[0]?.[0]?.ctxPayload).toMatchObject({
       CommandBody: command,
       CommandAuthorized: true,
+    });
+  });
+
+  it.each(["/exec", "/exec ask=always"])("dispatches %s from a paired prefixed owner", async (command) => {
+    const { resolveWeixinSenderAccess } =
+      await vi.importActual<typeof import("./sender-access.js")>("./sender-access.js");
+    mocks.resolveSenderAccess.mockImplementationOnce((params) =>
+      resolveWeixinSenderAccess(params, { loadLegacy: async () => null }),
+    );
+    const harness = createChannelRuntimeHarness();
+    const deps = makeDeps(harness.channelRuntime);
+    deps.config = { commands: { ownerAllowFrom: [`openclaw-weixin:${SYNTHETIC_USER_ID}`] } };
+
+    await processOneMessage(makeTextMessage(command), deps);
+
+    expect(harness.mocks.dispatchReply).toHaveBeenCalledOnce();
+    expect(harness.mocks.dispatchReply.mock.calls[0]?.[0]?.ctxPayload).toMatchObject({
+      SenderId: SYNTHETIC_USER_ID,
+      CommandBody: command,
+      CommandAuthorized: true,
+    });
+  });
+
+  it("drops exec from another owner before routing, media preparation, or dispatch", async () => {
+    const { resolveWeixinSenderAccess } =
+      await vi.importActual<typeof import("./sender-access.js")>("./sender-access.js");
+    mocks.resolveSenderAccess.mockImplementationOnce((params) =>
+      resolveWeixinSenderAccess(params, { loadLegacy: async () => null }),
+    );
+    const harness = createChannelRuntimeHarness();
+    const deps = makeDeps(harness.channelRuntime);
+    deps.config = { commands: { ownerAllowFrom: ["openclaw-weixin:user-other"] } };
+
+    await processOneMessage(makeTextMessage("/exec"), deps);
+
+    expect(mocks.handleSlashCommand).not.toHaveBeenCalled();
+    expect(mocks.downloadMedia).not.toHaveBeenCalled();
+    expect(harness.mocks.resolveAgentRoute).not.toHaveBeenCalled();
+    expect(harness.mocks.buildContext).not.toHaveBeenCalled();
+    expect(harness.mocks.dispatchReply).not.toHaveBeenCalled();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { selectorAccount: "leader", expectedAccount: "leader" },
+    { selectorAccount: SYNTHETIC_ACCOUNT_ID, expectedAccount: SYNTHETIC_ACCOUNT_ID },
+    { selectorAccount: "other-account", expectedAccount: undefined },
+  ])("uses the matching scoped owner account in the host context ($selectorAccount)", async (testCase) => {
+    const { resolveWeixinSenderAccess } =
+      await vi.importActual<typeof import("./sender-access.js")>("./sender-access.js");
+    mocks.resolveSenderAccess.mockImplementationOnce((params) =>
+      resolveWeixinSenderAccess(params, { loadLegacy: async () => null }),
+    );
+    const harness = createChannelRuntimeHarness("routed");
+    const deps = makeDeps(harness.channelRuntime);
+    deps.routeAccountId = "leader";
+    deps.config = {
+      commands: { ownerAllowFrom: [`account:openclaw-weixin:${testCase.selectorAccount}:${SYNTHETIC_USER_ID}`] },
+    };
+
+    await processOneMessage(makeTextMessage("/exec"), deps);
+
+    if (!testCase.expectedAccount) {
+      expect(harness.mocks.dispatch).not.toHaveBeenCalled();
+      return;
+    }
+    expect(harness.mocks.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        accountId: SYNTHETIC_ACCOUNT_ID,
+        ctxPayload: expect.objectContaining({ AccountId: testCase.expectedAccount, CommandAuthorized: true }),
+        record: expect.objectContaining({
+          updateLastRoute: expect.objectContaining({ accountId: SYNTHETIC_ACCOUNT_ID }),
+        }),
+      }),
+    );
+    const [turn] = harness.mocks.dispatch.mock.calls[0];
+    const hostAuthorization = (ctx: typeof turn.ctxPayload) =>
+      resolveCommandAuthorizationAsync({ ctx, cfg: deps.config, commandAuthorized: ctx.CommandAuthorized === true });
+    await expect(hostAuthorization(turn.ctxPayload)).resolves.toMatchObject({
+      senderIsOwner: true,
+      isAuthorizedSender: true,
+    });
+    await expect(hostAuthorization({ ...turn.ctxPayload, AccountId: "other-account" })).resolves.toMatchObject({
+      senderIsOwner: false,
     });
   });
 

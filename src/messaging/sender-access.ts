@@ -1,3 +1,4 @@
+import { normalizeAccountId, normalizeOptionalAccountId } from "openclaw/plugin-sdk/account-id";
 import {
   defineStableChannelIngressIdentity,
   type ResolvedChannelMessageIngress,
@@ -23,6 +24,7 @@ export type WeixinCommandRuntime = {
 export type WeixinSenderAccess = {
   commandAuthorized: boolean;
   dropped: boolean;
+  commandAccountId?: string;
 };
 
 type CommandDetection = {
@@ -78,7 +80,32 @@ export function senderAccessFromIngress(result: ResolvedChannelMessageIngress): 
   };
 }
 
-export function commandOwnerAllowFromForHost(config: OpenClawConfig): Array<string | number> | undefined {
+function resolveScopedCommandOwner(entry: string | number, accountId: string): string | undefined {
+  const scoped = typeof entry === "string" && /^account:([^:]+):([^:]+):(.+)$/i.exec(entry.trim());
+  if (!scoped) return undefined;
+  const [, channel, account, sender] = scoped;
+  if (channel.trim().toLowerCase() !== CHANNEL_ID || normalizeOptionalAccountId(account) !== accountId) {
+    return undefined;
+  }
+  const senderId = sender.trim();
+  return senderId && senderId !== "*" ? senderId : undefined;
+}
+
+function normalizeCommandOwnerAllowFromEntry(entry: string | number, accountId: string): string | number | undefined {
+  if (typeof entry !== "string") return entry;
+  const value = entry.trim();
+  if (/^account:/i.test(value)) return resolveScopedCommandOwner(entry, accountId);
+  const prefix = [`${CHANNEL_ID}:`, "openclaw-wechat:"].find((prefix) => value.toLowerCase().startsWith(prefix));
+  if (!prefix) return entry;
+  const senderId = value.slice(prefix.length).trim();
+  // A channel prefix must not turn a literal entry into a wildcard.
+  return senderId && senderId !== "*" ? senderId : entry;
+}
+
+export function commandOwnerAllowFromForHost(
+  config: OpenClawConfig,
+  accountId: string,
+): Array<string | number> | undefined {
   const commands = (config as { commands?: unknown }).commands;
   if (!commands || typeof commands !== "object") return undefined;
   const commandConfig = commands as CommandOwnerConfig;
@@ -89,7 +116,12 @@ export function commandOwnerAllowFromForHost(config: OpenClawConfig): Array<stri
     if (Array.isArray(channelList)) lists.push(channelList);
   }
   if (Array.isArray(commandConfig.ownerAllowFrom) && commandConfig.ownerAllowFrom.length > 0) {
-    lists.push(commandConfig.ownerAllowFrom);
+    const normalizedAccountId = normalizeAccountId(accountId);
+    lists.push(
+      commandConfig.ownerAllowFrom
+        .map((entry) => normalizeCommandOwnerAllowFromEntry(entry, normalizedAccountId))
+        .filter((entry) => entry !== undefined),
+    );
   }
   if (lists.length === 0) return undefined;
   return lists.reduce((current, next) => {
@@ -136,6 +168,7 @@ type SenderAccessDeps = {
 export async function resolveWeixinSenderAccess(
   params: {
     accountId: string;
+    routeAccountId?: string;
     senderId: string;
     rawBody: string;
     config: OpenClawConfig;
@@ -179,8 +212,20 @@ export async function resolveWeixinSenderAccess(
   const loadDetection = deps.loadCommandDetection ?? loadCommandDetection;
   const detection = await loadDetection();
   const storeAllowFrom = await readAllowFromStore();
-  const commandOwners = commandOwnerAllowFromForHost(params.config);
   const mayAuthorizeCommand = detection.shouldComputeCommandAuthorized(params.rawBody, params.config);
+  const routeAccountId = normalizeOptionalAccountId(params.routeAccountId);
+  const commandAccountId =
+    mayAuthorizeCommand &&
+    routeAccountId &&
+    routeAccountId !== normalizeAccountId(params.accountId) &&
+    params.config.commands?.ownerAllowFrom?.some(
+      (entry) => resolveScopedCommandOwner(entry, routeAccountId) === params.senderId.trim(),
+    )
+      ? routeAccountId
+      : undefined;
+  const commandOwners = mayAuthorizeCommand
+    ? commandOwnerAllowFromForHost(params.config, commandAccountId ?? params.accountId)
+    : undefined;
   const result = await resolveIngress({
     channelId: CHANNEL_ID,
     accountId: params.accountId,
@@ -201,5 +246,6 @@ export async function resolveWeixinSenderAccess(
         }
       : {}),
   });
-  return senderAccessFromIngress(result);
+  const access = senderAccessFromIngress(result);
+  return !access.dropped && access.commandAuthorized && commandAccountId ? { ...access, commandAccountId } : access;
 }
