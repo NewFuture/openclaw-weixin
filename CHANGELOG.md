@@ -8,6 +8,8 @@
 
 ### 修复
 
+- **工具调用进度：** 同一轮连续三次进度发送失败后停止发送其余工具进度，包括已排队事件。
+  普通回复不受影响。`sendMessage` 的成功 HTTP 空响应仍视为失败，并记录可辨识的脱敏错误码。
 - **ClawHub 安装：** 安装命令和新生成的 ClawHub 包中的 `openclaw.install.clawhubSpec`
   改用带发布者的 `clawhub:@newfuture/openclaw-wechat`。在 OpenClaw `2026.6.1`、`2026.6.35`
   等版本上，若下载返回 HTTP 404，请改用 `openclaw plugins install npm:openclaw-weixin`。

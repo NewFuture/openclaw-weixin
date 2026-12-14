@@ -1,32 +1,63 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockLoggerWarn, mockSendMessageItemWeixin } = vi.hoisted(() => ({
+import { createDeferred } from "../../test/helpers/deferred.js";
+
+const { mockLoggerError, mockLoggerWarn, mockSendMessageItemWeixin } = vi.hoisted(() => ({
+  mockLoggerError: vi.fn(),
   mockLoggerWarn: vi.fn(),
   mockSendMessageItemWeixin: vi.fn(),
 }));
 
 vi.mock("../util/logger.js", () => ({
   logger: {
+    debug: vi.fn(),
+    error: mockLoggerError,
     warn: mockLoggerWarn,
   },
+}));
+
+vi.mock("../auth/accounts.js", () => ({
+  loadConfigBotAgent: vi.fn(),
+  loadConfigRouteTag: vi.fn(),
 }));
 
 vi.mock("./send.js", () => ({
   sendMessageItemWeixin: mockSendMessageItemWeixin,
 }));
 
-import { MessageItemType } from "../api/types.js";
+import { type MessageItem, MessageItemType } from "../api/types.js";
 
 import { WeixinReplyProgressSender } from "./reply-progress-sender.js";
+
+const opts = { baseUrl: "https://api.example.test", token: "synthetic-auth", contextToken: "synthetic-context" };
+const to = "synthetic-recipient";
+const accountId = "synthetic-account";
+
+function createSender(runId = "run-1") {
+  return new WeixinReplyProgressSender({ runId, to, accountId, opts });
+}
+
+function emitToolEvent(sender: WeixinReplyProgressSender, index: number) {
+  sender.replyOptions.onItemEvent({
+    itemId: `tool-${index}`,
+    kind: "tool",
+    name: "synthetic-tool",
+    phase: index % 2 === 0 ? "start" : "end",
+  });
+}
 
 describe("WeixinReplyProgressSender", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockSendMessageItemWeixin.mockReset();
     mockSendMessageItemWeixin.mockResolvedValue({ messageId: "msg-1" });
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("sends tool start and result messages from item lifecycle events", async () => {
@@ -168,6 +199,73 @@ describe("WeixinReplyProgressSender", () => {
     await sender.finalize();
 
     expect(mockSendMessageItemWeixin).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { body: "", attempts: 3 },
+    { body: '{"ret":0}', attempts: 10 },
+  ])("drains a queued burst with $attempts actual requests", async ({ body, attempts }) => {
+    const first = createDeferred<Response>();
+    const started = createDeferred();
+    const transport = vi.fn<typeof fetch>(async () => new Response(body));
+    transport.mockImplementationOnce(() => {
+      started.resolve();
+      return first.promise;
+    });
+    vi.stubGlobal("fetch", transport);
+    const { sendMessageItemWeixin } = await vi.importActual<typeof import("./send.js")>("./send.js");
+    mockSendMessageItemWeixin.mockImplementation(sendMessageItemWeixin);
+
+    const sender = createSender();
+    for (let index = 0; index < 10; index++) emitToolEvent(sender, index);
+    await started.promise;
+    expect(transport).toHaveBeenCalledOnce();
+    const drained = sender.finalize();
+    emitToolEvent(sender, 10);
+    first.resolve(new Response(body));
+    await drained;
+
+    expect(transport).toHaveBeenCalledTimes(attempts);
+    const itemIds = transport.mock.calls.map(([, init]) => {
+      const item: MessageItem = JSON.parse(String(init?.body)).msg.item_list[0];
+      return item.tool_call_start_item?.tool_call_id ?? item.tool_call_result_item?.tool_call_id;
+    });
+    expect(itemIds).toEqual(Array.from({ length: attempts }, (_, index) => `tool-${index}`));
+    const warnings = mockLoggerWarn.mock.calls.flat();
+    expect(warnings.filter((message) => message.includes("tool progress disabled"))).toHaveLength(body ? 0 : 1);
+    expect(mockLoggerError).toHaveBeenCalledTimes(body ? 0 : 3);
+    if (!body) {
+      expect(mockLoggerError).toHaveBeenCalledWith(expect.stringContaining("code=WEIXIN_SEND_EMPTY_RESPONSE"));
+      expect(mockLoggerWarn).toHaveBeenCalledWith(expect.stringContaining("code=WEIXIN_SEND_EMPTY_RESPONSE"));
+      const diagnostics = JSON.stringify([mockLoggerError.mock.calls, mockLoggerWarn.mock.calls]);
+      for (const value of [opts.token, opts.contextToken, to, accountId, "synthetic-tool"]) {
+        expect(diagnostics).not.toContain(value);
+      }
+    }
+  });
+
+  it("resets the streak after each tool success and only disables the affected active run", async () => {
+    const outcomes = [false, false, true, false, false, true, false, false, false];
+    for (const success of outcomes) {
+      if (success) mockSendMessageItemWeixin.mockResolvedValueOnce({ messageId: "msg-1" });
+      else mockSendMessageItemWeixin.mockRejectedValueOnce(new Error("synthetic send failure"));
+    }
+    const sender = createSender();
+    for (let index = 0; index < outcomes.length; index++) emitToolEvent(sender, index);
+    await nextTurn();
+
+    expect(mockSendMessageItemWeixin).toHaveBeenCalledTimes(9);
+    expect(mockLoggerWarn).toHaveBeenCalledWith(expect.stringContaining("tool progress disabled"));
+    emitToolEvent(sender, 9);
+    const next = createSender("run-2");
+    emitToolEvent(next, 0);
+    await next.finalize();
+    await sender.finalize();
+
+    expect(mockSendMessageItemWeixin).toHaveBeenCalledTimes(10);
+    expect(mockSendMessageItemWeixin).toHaveBeenLastCalledWith(
+      expect.objectContaining({ opts: expect.objectContaining({ runId: "run-2" }) }),
+    );
   });
 
   it("logs send failures and ignores events after finalization", async () => {

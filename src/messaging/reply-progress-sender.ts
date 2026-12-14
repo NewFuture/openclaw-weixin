@@ -32,6 +32,8 @@ function normalizeToolStatus(status?: string): string {
   return "unknown";
 }
 
+const MAX_CONSECUTIVE_SEND_FAILURES = 3;
+
 export class WeixinReplyProgressSender {
   readonly runId: string;
 
@@ -39,6 +41,7 @@ export class WeixinReplyProgressSender {
   private readonly accountId: string;
   private readonly opts: WeixinReplyProgressSenderDeps["opts"];
   private finalized = false;
+  private consecutiveSendFailures = 0;
   private sendChain: Promise<void> = Promise.resolve();
 
   constructor(deps: WeixinReplyProgressSenderDeps) {
@@ -56,25 +59,32 @@ export class WeixinReplyProgressSender {
   }
 
   private enqueueMessage(item: MessageItem, label: string): void {
-    if (this.finalized) return;
     this.sendChain = this.sendChain
       .then(async () => {
+        if (this.consecutiveSendFailures >= MAX_CONSECUTIVE_SEND_FAILURES) return;
         await sendMessageItemWeixin({
           to: this.to,
           item,
           opts: this.opts,
           label,
         });
+        this.consecutiveSendFailures = 0;
       })
       .catch((err) => {
+        this.consecutiveSendFailures += 1;
         logger.warn(
           `${label}: failed to=${redactToken(this.to)} account=${redactToken(this.accountId)} runId=${this.runId} err=${redactError(err)}`,
         );
+        if (this.consecutiveSendFailures === MAX_CONSECUTIVE_SEND_FAILURES) {
+          logger.warn(
+            `tool progress disabled for this run after ${this.consecutiveSendFailures} consecutive send failures`,
+          );
+        }
       });
   }
 
   private handleToolItemEvent(payload: ToolItemEventPayload): void {
-    if (this.finalized) return;
+    if (this.finalized || this.consecutiveSendFailures >= MAX_CONSECUTIVE_SEND_FAILURES) return;
     if (payload.kind !== "tool") return;
     if (payload.phase !== "start" && payload.phase !== "end") return;
 
