@@ -8,6 +8,10 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Fixed
 
+- **Tool-call progress:** Stop sending progress for the current run after three
+  consecutive send failures, including queued events. Ordinary replies remain
+  independent. Empty successful HTTP responses to `sendMessage` still fail and
+  now produce a distinct, sanitized diagnostic code.
 - **Command authorization:** Match `openclaw-weixin:<sender-id>` owner entries
   against the native sender ID before applying command-list restrictions on
   ingress-based hosts. Paired owners can reach host `/exec` handling without

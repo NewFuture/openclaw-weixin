@@ -1,3 +1,5 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
+
 import type { createTypingCallbacks } from "openclaw/plugin-sdk/channel-outbound";
 import { resolveCommandAuthorizationAsync } from "openclaw/plugin-sdk/command-auth-native";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -766,16 +768,53 @@ describe("processOneMessage", () => {
     expect(harness.mocks.dispatchReply).toHaveBeenCalledOnce();
   });
 
+  it("keeps ordinary replies independent of tool failures and the breaker", async () => {
+    const harness = createChannelRuntimeHarness();
+    const thirdStarted = createDeferred();
+    const thirdSend = createDeferred<{ messageId: string }>();
+    const failure = new Error("synthetic tool send failure");
+    mocks.replyProgressEnabled.mockReturnValue(true);
+    mocks.sendMessageItem
+      .mockRejectedValue(failure)
+      .mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(failure)
+      .mockImplementationOnce(() => {
+        thirdStarted.resolve();
+        return thirdSend.promise;
+      });
+    harness.mocks.dispatchReply.mockImplementation(async ({ replyOptions, delivery }) => {
+      for (let index = 0; index < 4; index++) {
+        replyOptions?.onItemEvent?.({ kind: "tool", phase: "start", itemId: `tool-${index}` });
+      }
+      await thirdStarted.promise;
+      await deliverInboundReply(delivery, { text: "Intermediate reply" }, "block");
+      thirdSend.reject(failure);
+      await nextTurn();
+      await deliverInboundReply(delivery, { text: "Final reply" });
+      return harness.turnResult;
+    });
+
+    await processOneMessage(makeTextMessage("hello"), makeDeps(harness.channelRuntime));
+
+    expect(mocks.sendMessageItem).toHaveBeenCalledTimes(3);
+    expect(mocks.sendMessage.mock.calls.map(([request]) => request.text)).toEqual([
+      "Intermediate reply",
+      "Final reply",
+    ]);
+    expect(mocks.sendErrorNotice).not.toHaveBeenCalled();
+  });
+
   it.each(["legacy", "routed"] as const)(
-    "keeps %s deferred progress alive after dispatch returns and closes it on settlement without adoption",
+    "keeps %s deferred progress alive after dispatch returns and drains accepted work on settlement",
     async (mode) => {
       const harness = createChannelRuntimeHarness(mode);
       const onReplyAdmitted = vi.fn();
-      const progressSent = createDeferred();
+      const progressStarted = createDeferred();
+      const firstProgress = createDeferred<{ messageId: string }>();
       mocks.replyProgressEnabled.mockReturnValue(true);
-      mocks.sendMessageItem.mockImplementation(async () => {
-        progressSent.resolve();
-        return { messageId: "progress-test" };
+      mocks.sendMessageItem.mockImplementationOnce(() => {
+        progressStarted.resolve();
+        return firstProgress.promise;
       });
       harness.mocks.dispatchReply.mockImplementation(async ({ replyOptions }) => {
         const legacy = replyOptions as { queuedFollowupLifecycle?: { onEnqueued?: () => void } };
@@ -794,17 +833,23 @@ describe("processOneMessage", () => {
           ? harness.mocks.dispatch.mock.calls[0]?.[0].replyOptions
           : harness.mocks.dispatchReply.mock.calls[0]?.[0].replyOptions;
       expect(onReplyAdmitted).toHaveBeenCalledOnce();
-      await options?.onItemEvent?.({ kind: "tool", phase: "start", name: "synthetic-tool", itemId: "tool-1" });
+      options?.onItemEvent?.({ kind: "tool", phase: "start", name: "synthetic-tool", itemId: "tool-1" });
+      options?.onItemEvent?.({ kind: "tool", phase: "end", name: "synthetic-tool", itemId: "tool-1" });
+      await progressStarted.promise;
       expect(mocks.sendMessageItem).toHaveBeenCalledOnce();
-      await progressSent.promise;
       if (mode === "routed") {
         options?.turnAdoptionLifecycle?.onSettled?.();
       } else {
         const legacy = options as { queuedFollowupLifecycle?: { onComplete?: () => void } };
         legacy.queuedFollowupLifecycle?.onComplete?.();
       }
-      await options?.onItemEvent?.({ kind: "tool", phase: "end", name: "synthetic-tool", itemId: "tool-1" });
-      expect(mocks.sendMessageItem).toHaveBeenCalledOnce();
+      options?.onItemEvent?.({ kind: "tool", phase: "start", name: "synthetic-tool", itemId: "tool-2" });
+      firstProgress.resolve({ messageId: "first-progress" });
+      await nextTurn();
+      expect(mocks.sendMessageItem.mock.calls.map(([request]) => request.item.type)).toEqual([
+        MessageItemType.TOOL_CALL_START,
+        MessageItemType.TOOL_CALL_RESULT,
+      ]);
     },
   );
 
