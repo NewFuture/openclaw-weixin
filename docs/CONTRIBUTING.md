@@ -55,7 +55,9 @@ jobs retain older hosts. The plugin's own Node.js `22.22.3` floor is unchanged.
 
 Both modes run `node scripts/check-host-compatibility.mjs` in a fresh process
 against the newly built plugin: real SDK imports, plugin/channel registration,
-typing callbacks, config mutation, and channel ID/alias resolution. The lifecycle
+typing callbacks, config mutation, channel ID/alias resolution, and command
+authorization. Explicit `/stop` must respect the sender allowlist; whether bare
+`stop` is a command follows the installed host's command detection. The lifecycle
 checks (`node scripts/check-plugin-install-update.mjs npm` and
 `node scripts/check-plugin-install-update.mjs clawhub`) exercise published
 packages, not the current source checkout. ClawHub runs separately after the

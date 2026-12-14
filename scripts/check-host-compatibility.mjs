@@ -500,9 +500,19 @@ export async function checkHostCompatibility(rootDirectory = process.cwd()) {
       { dropped: false, commandAuthorized: true },
     ],
     [
-      "allowlisted abort trigger",
-      { senderId: "user-allowed", rawBody: "stop" },
+      "allowlisted explicit stop command",
+      { senderId: "user-allowed", rawBody: "/stop" },
       { dropped: false, commandAuthorized: true },
+    ],
+    [
+      "allowlisted bare stop follows host command detection",
+      { senderId: "user-allowed", rawBody: "stop" },
+      { dropped: false, commandAuthorized: isControlCommandMessage("stop", accessParams.config) },
+    ],
+    [
+      "unlisted explicit stop command",
+      { senderId: "user-blocked", rawBody: "/stop" },
+      { dropped: true, commandAuthorized: false },
     ],
     [
       "unlisted control command",
