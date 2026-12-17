@@ -44,7 +44,8 @@ Node.js 24.16.0 环境，以及当前 Node.js 26 运行时。
 
 两种方式都会在全新进程中对刚构建的插件运行
 `node scripts/check-host-compatibility.mjs`，覆盖真实 SDK 导入、插件/channel 注册、
-typing 回调、配置变更以及渠道 ID/别名解析。`node scripts/check-plugin-install-update.mjs npm`
+typing 回调、配置变更、渠道 ID/别名解析和命令授权。显式 `/stop` 必须遵守发送者白名单；
+裸 `stop` 是否算命令，取决于实际安装宿主的命令检测。`node scripts/check-plugin-install-update.mjs npm`
 和 `node scripts/check-plugin-install-update.mjs clawhub` 分别验证已发布的包，而非当前源码。
 ClawHub 检查在其他验证步骤之后单独运行。对于本仓库已发布的 ClawHub 包，仅当对应的
 安装或更新命令声明支持 `--acknowledge-clawhub-risk` 时，CI 才用该参数在非交互环境中
