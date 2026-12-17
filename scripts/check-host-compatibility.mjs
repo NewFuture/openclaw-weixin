@@ -507,7 +507,7 @@ export async function checkHostCompatibility(rootDirectory = process.cwd()) {
     [
       "allowlisted bare stop follows host command detection",
       { senderId: "user-allowed", rawBody: "stop" },
-      { dropped: false, commandAuthorized: isControlCommandMessage("stop", accessParams.config) },
+      { dropped: false, commandAuthorized: shouldComputeCommandAuthorized("stop", accessParams.config) },
     ],
     [
       "unlisted explicit stop command",
