@@ -147,7 +147,7 @@ describe("per-registry plugin lifecycle check", () => {
     expect(commands.map(({ args }) => args)).toEqual([
       ["plugins", "install", "--help"],
       ["plugins", "update", "--help"],
-      ["plugins", "install", "clawhub:openclaw-wechat", ...flags("install")],
+      ["plugins", "install", "clawhub:@newfuture/openclaw-wechat", ...flags("install")],
       ["plugins", "list", "--json"],
       ["plugins", "update", "openclaw-weixin", ...flags("update")],
       ["plugins", "list", "--json"],
@@ -173,7 +173,7 @@ describe("per-registry plugin lifecycle check", () => {
     await expect(checkPluginInstallUpdate("clawhub", root)).rejects.toThrow(
       `ClawHub ${phase} exited with status 1 (${category})`,
     );
-    expect(commands.filter(({ target }) => target === "clawhub:openclaw-wechat")).toHaveLength(1);
+    expect(commands.filter(({ target }) => target === "clawhub:@newfuture/openclaw-wechat")).toHaveLength(1);
     expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Validated"));
   });
 
@@ -181,7 +181,7 @@ describe("per-registry plugin lifecycle check", () => {
     fakeCli(() => ({ ...failed(dnsFailure), error: { code: "ETIMEDOUT" } }));
 
     await expect(checkPluginInstallUpdate("clawhub", root)).rejects.toThrow("did not finish before the 600s timeout");
-    expect(commands.filter(({ target }) => target === "clawhub:openclaw-wechat")).toHaveLength(1);
+    expect(commands.filter(({ target }) => target === "clawhub:@newfuture/openclaw-wechat")).toHaveLength(1);
   });
 
   it("requires an explicit supported source", async () => {

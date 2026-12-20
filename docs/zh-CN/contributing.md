@@ -47,7 +47,8 @@ Node.js 24.16.0 环境，以及当前 Node.js 26 运行时。
 typing 回调、配置变更、渠道 ID/别名解析和命令授权。显式 `/stop` 必须遵守发送者白名单；
 裸 `stop` 是否算命令，取决于实际安装宿主的命令检测。`node scripts/check-plugin-install-update.mjs npm`
 和 `node scripts/check-plugin-install-update.mjs clawhub` 分别验证已发布的包，而非当前源码。
-ClawHub 检查在其他验证步骤之后单独运行。对于本仓库已发布的 ClawHub 包，仅当对应的
+在其他验证步骤之后，CI 用带发布者的社区包名 `clawhub:@newfuture/openclaw-wechat`
+安装，再用插件 ID `openclaw-weixin` 更新。仅当对应的
 安装或更新命令声明支持 `--acknowledge-clawhub-risk` 时，CI 才用该参数在非交互环境中
 确认旧宿主的风险提示。安装或更新失败仍会使 CI 失败。
 

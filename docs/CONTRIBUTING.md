@@ -60,8 +60,9 @@ authorization. Explicit `/stop` must respect the sender allowlist; whether bare
 `stop` is a command follows the installed host's command detection. The lifecycle
 checks (`node scripts/check-plugin-install-update.mjs npm` and
 `node scripts/check-plugin-install-update.mjs clawhub`) exercise published
-packages, not the current source checkout. ClawHub runs separately after the
-other validation steps. For this repository's published ClawHub package, CI uses
+packages, not the current source checkout. After the other validation steps,
+CI installs `clawhub:@newfuture/openclaw-wechat` using the publisher-qualified
+community package name and updates it by plugin ID `openclaw-weixin`. CI uses
 `--acknowledge-clawhub-risk` to acknowledge older hosts' risk warnings in
 non-interactive runs, only when the respective install or update command
 advertises it. A failed install or update still fails CI.

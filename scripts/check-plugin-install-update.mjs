@@ -23,7 +23,7 @@ const ISOLATED_ENVIRONMENT_VARIABLES = new Set([
 const INSTALL_TARGETS = [
   {
     name: "ClawHub",
-    args: ["plugins", "install", "clawhub:openclaw-wechat"],
+    args: ["plugins", "install", "clawhub:@newfuture/openclaw-wechat"],
   },
   {
     name: "npm",
