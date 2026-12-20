@@ -149,11 +149,12 @@ describe("OpenClaw CI compatibility matrix", () => {
     expect(steps).not.toContain("OPENCLAW_CHANGED_MODULE");
   });
 
-  it("runs required validation before the ClawHub probe without ignoring its hard failures", () => {
+  it("excludes only OpenClaw 2026.6.35 from the ClawHub probe and keeps failures blocking", () => {
     const stepBlocks = steps.split("      - name: ").slice(1);
     const npmIndex = stepBlocks.findIndex((step) => step.startsWith("Verify npm plugin install and update\n"));
     const clawHubIndex = stepBlocks.findIndex((step) => step.startsWith("Verify ClawHub plugin install and update\n"));
-    const expectedVersion = `OPENCLAW_EXPECTED_VERSION: \${{ steps.openclaw.outputs.installed_version || matrix.openclaw_version }}`;
+    const resolvedHost = "steps.openclaw.outputs.installed_version || matrix.openclaw_version";
+    const expectedVersion = `OPENCLAW_EXPECTED_VERSION: \${{ ${resolvedHost} }}`;
 
     expect(npmIndex).toBeGreaterThan(-1);
     for (const description of [
@@ -170,8 +171,10 @@ describe("OpenClaw CI compatibility matrix", () => {
     expect(stepBlocks[npmIndex]).toContain("id: npm_lifecycle");
     expect(stepBlocks[npmIndex]).toContain(expectedVersion);
     expect(stepBlocks[npmIndex]).toContain("run: node scripts/check-plugin-install-update.mjs npm\n");
-    expect(stepBlocks[clawHubIndex]).toContain(
-      `if: \${{ !cancelled() && (steps.npm_lifecycle.outcome == 'success' || steps.npm_lifecycle.outcome == 'failure') }}`,
+    expect(stepBlocks.slice(0, clawHubIndex).join("")).not.toContain("2026.6.35");
+    const npmFinished = "steps.npm_lifecycle.outcome == 'success' || steps.npm_lifecycle.outcome == 'failure'";
+    expect(stepBlocks[clawHubIndex].replace(/\s+/g, " ")).toContain(
+      `if: >- \${{ !cancelled() && (${resolvedHost}) != '2026.6.35' && (${npmFinished}) }}`,
     );
     expect(stepBlocks[clawHubIndex]).toContain(expectedVersion);
     expect(stepBlocks[clawHubIndex]).toContain("run: node scripts/check-plugin-install-update.mjs clawhub\n");

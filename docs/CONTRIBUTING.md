@@ -67,6 +67,11 @@ community package name and updates it by plugin ID `openclaw-weixin`. CI uses
 non-interactive runs, only when the respective install or update command
 advertises it. A failed install or update still fails CI.
 
+CI skips only the ClawHub install/update step on OpenClaw `2026.6.35`. That
+host downloads the archive using the publisher-qualified input instead of the
+resolved package name, resulting in HTTP 404. The npm, type, build, and runtime
+checks still run. A newer `2026.6.x` patch automatically runs the ClawHub step.
+
 The `2026.10.x` and beta jobs follow the current patch of their Node.js major
 because newer hosts can raise their runtime floor. Only these jobs enable
 `setup-node`'s `check-latest` lookup instead of accepting an older runner-cached
