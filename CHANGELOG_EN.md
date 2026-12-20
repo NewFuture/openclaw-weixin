@@ -8,6 +8,10 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Fixed
 
+- **ClawHub installation:** Install commands and `openclaw.install.clawhubSpec` in new ClawHub
+  packages now use the publisher-qualified `clawhub:@newfuture/openclaw-wechat`. If the download
+  returns HTTP 404 on older OpenClaw releases such as `2026.6.1` or `2026.6.35`, use
+  `openclaw plugins install npm:openclaw-weixin` instead.
 - **Command authorization:** Match `openclaw-weixin:<sender-id>` owner entries
   against the native sender ID before applying command-list restrictions on
   ingress-based hosts. Paired owners can reach host `/exec` handling without

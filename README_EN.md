@@ -51,8 +51,8 @@ chosen installation command. Configuration and login state are preserved.
 openclaw plugins install clawhub:@newfuture/openclaw-wechat
 ```
 
-OpenClaw `2026.6.35` gets an HTTP 404 when downloading this package from ClawHub.
-Use npm to install it on that version.
+Some OpenClaw `2026.6.x` releases, including `2026.6.1` and `2026.6.35`, can
+return HTTP 404 when downloading this package from ClawHub. If that happens, install it via npm.
 <!-- registry-source:clawhub:end -->
 
 <!-- registry-source:npm:start -->

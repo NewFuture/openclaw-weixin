@@ -49,7 +49,8 @@
 openclaw plugins install clawhub:@newfuture/openclaw-wechat
 ```
 
-OpenClaw `2026.6.35` 从 ClawHub 下载安装包时会遇到 HTTP 404。使用该版本时，请通过 npm 安装。
+部分 OpenClaw `2026.6.x` 版本（包括 `2026.6.1` 和 `2026.6.35`）从 ClawHub 下载安装包时
+可能遇到 HTTP 404。遇到此错误时，请改用 npm 安装。
 <!-- registry-source:clawhub:end -->
 
 <!-- registry-source:npm:start -->
