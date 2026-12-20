@@ -23,7 +23,7 @@
 把下面这段话粘贴到 OpenClaw 聊天框并发送：
 
 ```text
-用 OpenClaw 官方 CLI 后台非交互安装/更新微信社区插件到最新版：已装沿源更新，不沿用旧版本号；新装优先 clawhub:openclaw-wechat，源不可用再用 npm:openclaw-weixin。
+用 OpenClaw 官方 CLI 后台非交互安装/更新微信社区插件到最新版：已装沿源更新，不沿用旧版本号；新装优先 clawhub:@newfuture/openclaw-wechat，源不可用再用 npm:openclaw-weixin。
 保留配置和登录态，确认在聊天中完成，最后核验版本
 ```
 <!-- registry-prompt:end -->
@@ -46,8 +46,10 @@
 <a id="clawhub-cli-install"></a>
 
 ```bash
-openclaw plugins install clawhub:openclaw-wechat
+openclaw plugins install clawhub:@newfuture/openclaw-wechat
 ```
+
+OpenClaw `2026.6.35` 从 ClawHub 下载安装包时会遇到 HTTP 404。使用该版本时，请通过 npm 安装。
 <!-- registry-source:clawhub:end -->
 
 <!-- registry-source:npm:start -->

@@ -6,7 +6,7 @@ export const REGISTRY_README_TITLES = {
 };
 export const REGISTRY_INSTALL_SPECS = {
   npm: "npm:openclaw-weixin",
-  clawhub: "clawhub:openclaw-wechat",
+  clawhub: "clawhub:@newfuture/openclaw-wechat",
 };
 export const REGISTRY_INSTALL_COMMANDS = {
   npm: `openclaw plugins install ${REGISTRY_INSTALL_SPECS.npm}`,
