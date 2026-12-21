@@ -23,7 +23,7 @@ Requires OpenClaw `>=2026.6.1` ([compatibility matrix](https://openclaw-weixin.n
 Paste this prompt into an OpenClaw chat and send it:
 
 ```text
-Use the official OpenClaw CLI to install/update the community-maintained WeChat plugin to the latest version in the background, non-interactively: update existing installations from their current source without reusing an old version number; for new installations, prefer clawhub:openclaw-wechat and use npm:openclaw-weixin only if that source is unavailable.
+Use the official OpenClaw CLI to install/update the community-maintained WeChat plugin to the latest version in the background, non-interactively: update existing installations from their current source without reusing an old version number; for new installations, prefer clawhub:@newfuture/openclaw-wechat and use npm:openclaw-weixin only if that source is unavailable.
 Preserve configuration and login state, handle confirmations in chat, and verify the version at the end.
 ```
 <!-- registry-prompt:end -->
@@ -48,8 +48,11 @@ chosen installation command. Configuration and login state are preserved.
 <a id="clawhub-cli-install"></a>
 
 ```bash
-openclaw plugins install clawhub:openclaw-wechat
+openclaw plugins install clawhub:@newfuture/openclaw-wechat
 ```
+
+Some OpenClaw `2026.6.x` releases, including `2026.6.1` and `2026.6.35`, can
+return HTTP 404 when downloading this package from ClawHub. If that happens, install it via npm.
 <!-- registry-source:clawhub:end -->
 
 <!-- registry-source:npm:start -->

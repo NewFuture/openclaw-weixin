@@ -8,6 +8,9 @@
 
 ### 修复
 
+- **ClawHub 安装：** 安装命令和新生成的 ClawHub 包中的 `openclaw.install.clawhubSpec`
+  改用带发布者的 `clawhub:@newfuture/openclaw-wechat`。在 OpenClaw `2026.6.1`、`2026.6.35`
+  等版本上，若下载返回 HTTP 404，请改用 `openclaw plugins install npm:openclaw-weixin`。
 - **命令鉴权：** 在使用 ingress 的宿主上，先将 `openclaw-weixin:<sender-id>` 格式的
   所有者配置与原始发送者 ID 对齐，再应用命令名单限制。已配对的所有者无需删除通道前缀
   即可进入宿主的 `/exec` 处理流程。也支持 `openclaw-wechat:` 别名；在支持账号限定

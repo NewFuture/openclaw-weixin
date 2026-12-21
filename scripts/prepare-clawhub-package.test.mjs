@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { packPackageDirectory } from "./package-variant.mjs";
 import {
-  CLAWHUB_INSTALL_SPEC,
   CLAWHUB_PACKAGE_NAME,
   CLAWHUB_README_LAYOUT,
   extractPackageArchive,
@@ -139,14 +138,14 @@ function canonicalReadme(language) {
     isEnglish ? "## Let OpenClaw choose a source" : "## 让 OpenClaw 选择来源",
     "",
     isEnglish
-      ? "For new installations, prefer clawhub:openclaw-wechat; fall back to npm:openclaw-weixin."
-      : "新装优先 clawhub:openclaw-wechat，源不可用再用 npm:openclaw-weixin。",
+      ? "For new installations, prefer clawhub:@newfuture/openclaw-wechat; fall back to npm:openclaw-weixin."
+      : "新装优先 clawhub:@newfuture/openclaw-wechat，源不可用再用 npm:openclaw-weixin。",
     registryPromptMarker("end"),
     "",
     registrySourceMarker("clawhub", "start"),
     isEnglish ? "## ClawHub" : "## ClawHub",
     "",
-    "`openclaw plugins install clawhub:openclaw-wechat`",
+    "`openclaw plugins install clawhub:@newfuture/openclaw-wechat`",
     registrySourceMarker("clawhub", "end"),
     "",
     registrySourceMarker("npm", "start"),
@@ -323,7 +322,7 @@ describe("ClawHub package preparation", () => {
     const variantManifest = JSON.parse(readFileSync(join(extractedPackage, "package.json"), "utf8"));
     const expectedManifest = canonicalManifest();
     expectedManifest.name = CLAWHUB_PACKAGE_NAME;
-    expectedManifest.openclaw.install.clawhubSpec = CLAWHUB_INSTALL_SPEC;
+    expectedManifest.openclaw.install.clawhubSpec = "clawhub:@newfuture/openclaw-wechat";
     expectedManifest.openclaw.install.defaultChoice = "clawhub";
 
     expect(basename(archive)).toBe(`${CLAWHUB_PACKAGE_NAME}-3.1.0.tgz`);
@@ -463,6 +462,13 @@ describe("ClawHub package preparation", () => {
       expected: "registry source blocks overlap or are nested",
     },
     {
+      label: "unqualified ClawHub install command",
+      mutate: (readme) =>
+        readme.replace("install clawhub:@newfuture/openclaw-wechat", "install clawhub:openclaw-wechat"),
+      expected:
+        "clawhub source block must include `openclaw plugins install clawhub:@newfuture/openclaw-wechat` exactly once (found 0)",
+    },
+    {
       label: "swapped source commands",
       mutate: (readme) => {
         const promptEnd = registryPromptMarker("end");
@@ -472,8 +478,8 @@ describe("ClawHub package preparation", () => {
           readme
             .slice(promptEndIndex)
             .replaceAll("npm:openclaw-weixin", "registry-command-placeholder")
-            .replaceAll("clawhub:openclaw-wechat", "npm:openclaw-weixin")
-            .replaceAll("registry-command-placeholder", "clawhub:openclaw-wechat")
+            .replaceAll("clawhub:@newfuture/openclaw-wechat", "npm:openclaw-weixin")
+            .replaceAll("registry-command-placeholder", "clawhub:@newfuture/openclaw-wechat")
         );
       },
       expected: "npm source block must include `openclaw plugins install npm:openclaw-weixin` exactly once (found 0)",
@@ -541,7 +547,7 @@ describe("ClawHub package preparation", () => {
   it.each(["en", "zh"])("accepts bare and backticked %s prompt specs without CLI flags", (language) => {
     const readme = canonicalReadme(language);
     const quoted = readme
-      .replace("clawhub:openclaw-wechat", "`clawhub:openclaw-wechat`")
+      .replace("clawhub:@newfuture/openclaw-wechat", "`clawhub:@newfuture/openclaw-wechat`")
       .replace("npm:openclaw-weixin", "`npm:openclaw-weixin`");
 
     expect(inspectRegistryPrompt(readme).value).not.toContain("--force");
@@ -551,7 +557,7 @@ describe("ClawHub package preparation", () => {
   it.each(["-typo", ".typo", "@3.1.0", "?typo", "#typo", "%typo", "=typo"])(
     "rejects noncanonical prompt spec suffixes: %s",
     (suffix) => {
-      for (const spec of ["npm:openclaw-weixin", "clawhub:openclaw-wechat"]) {
+      for (const spec of ["npm:openclaw-weixin", "clawhub:@newfuture/openclaw-wechat"]) {
         const readme = canonicalReadme("en").replace(spec, `${spec}${suffix}`);
 
         expect(() => inspectRegistryPrompt(readme)).toThrow(
@@ -562,7 +568,10 @@ describe("ClawHub package preparation", () => {
   );
 
   it.each(["npm:wrong", "clawhub:wrong"])("rejects an extra noncanonical prompt spec: %s", (spec) => {
-    const readme = canonicalReadme("en").replace("clawhub:openclaw-wechat", `${spec} clawhub:openclaw-wechat`);
+    const readme = canonicalReadme("en").replace(
+      "clawhub:@newfuture/openclaw-wechat",
+      `${spec} clawhub:@newfuture/openclaw-wechat`,
+    );
 
     expect(() => inspectRegistryPrompt(readme)).toThrow("shared prompt must not include noncanonical registry specs");
   });
@@ -652,7 +661,7 @@ describe("ClawHub package preparation", () => {
   it("rejects a shared prompt that omits one package source", async () => {
     const source = await createCanonicalArchive(undefined, (readmes) => ({
       ...readmes,
-      "README_EN.md": readmes["README_EN.md"].replace("clawhub:openclaw-wechat", "npm:openclaw-weixin"),
+      "README_EN.md": readmes["README_EN.md"].replace("clawhub:@newfuture/openclaw-wechat", "npm:openclaw-weixin"),
     }));
 
     await expect(

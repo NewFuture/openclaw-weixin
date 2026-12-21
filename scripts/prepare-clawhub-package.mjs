@@ -5,10 +5,15 @@ import { pathToFileURL } from "node:url";
 import { extract, list } from "tar";
 
 import { prepareStagedPackageVariant } from "./package-variant.mjs";
-import { assertSourceRegistryReadme, preferRegistryReadmeTitle, REGISTRY_README_FILES } from "./registry-readme.mjs";
+import {
+  assertSourceRegistryReadme,
+  preferRegistryReadmeTitle,
+  REGISTRY_INSTALL_SPECS,
+  REGISTRY_README_FILES,
+} from "./registry-readme.mjs";
 
 export const CLAWHUB_PACKAGE_NAME = "openclaw-wechat";
-export const CLAWHUB_INSTALL_SPEC = `clawhub:${CLAWHUB_PACKAGE_NAME}`;
+export const CLAWHUB_INSTALL_SPEC = REGISTRY_INSTALL_SPECS.clawhub;
 export const CLAWHUB_README_LAYOUT = {
   "README.md": "README_EN.md",
   "README_EN.md": "README_EN.md",

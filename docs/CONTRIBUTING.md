@@ -55,14 +55,22 @@ jobs retain older hosts. The plugin's own Node.js `22.22.3` floor is unchanged.
 
 Both modes run `node scripts/check-host-compatibility.mjs` in a fresh process
 against the newly built plugin: real SDK imports, plugin/channel registration,
-typing callbacks, config mutation, and channel ID/alias resolution. The lifecycle
+typing callbacks, config mutation, channel ID/alias resolution, and command
+authorization. Explicit `/stop` must respect the sender allowlist; whether bare
+`stop` is a command follows the installed host's command detection. The lifecycle
 checks (`node scripts/check-plugin-install-update.mjs npm` and
 `node scripts/check-plugin-install-update.mjs clawhub`) exercise published
-packages, not the current source checkout. ClawHub runs separately after the
-other validation steps. For this repository's published ClawHub package, CI uses
+packages, not the current source checkout. After the other validation steps,
+CI installs `clawhub:@newfuture/openclaw-wechat` using the publisher-qualified
+community package name and updates it by plugin ID `openclaw-weixin`. CI uses
 `--acknowledge-clawhub-risk` to acknowledge older hosts' risk warnings in
 non-interactive runs, only when the respective install or update command
 advertises it. A failed install or update still fails CI.
+
+CI skips only the ClawHub install/update step on OpenClaw `2026.6.35`. That
+host downloads the archive using the publisher-qualified input instead of the
+resolved package name, resulting in HTTP 404. The npm, type, build, and runtime
+checks still run. A newer `2026.6.x` patch automatically runs the ClawHub step.
 
 The `2026.10.x` and beta jobs follow the current patch of their Node.js major
 because newer hosts can raise their runtime floor. Only these jobs enable

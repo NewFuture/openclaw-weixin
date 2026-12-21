@@ -214,7 +214,11 @@ jobs:
         run: npm run pack:check
 
       - name: Verify ClawHub plugin install and update
-        if: ${{ !cancelled() && (steps.npm_lifecycle.outcome == 'success' || steps.npm_lifecycle.outcome == 'failure') }}
+        # 2026.6.35 downloads by publisher-qualified input instead of the resolved package name (HTTP 404).
+        if: >-
+          ${{ !cancelled() &&
+              (steps.openclaw.outputs.installed_version || matrix.openclaw_version) != '2026.6.35' &&
+              (steps.npm_lifecycle.outcome == 'success' || steps.npm_lifecycle.outcome == 'failure') }}
         env:
           OPENCLAW_EXPECTED_VERSION: ${{ steps.openclaw.outputs.installed_version || matrix.openclaw_version }}
         run: node scripts/check-plugin-install-update.mjs clawhub

@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { REGISTRY_INSTALL_SPECS } from "./registry-readme.mjs";
+
 const PLUGIN_ID = "openclaw-weixin";
 const COMMAND_TIMEOUT_MS = 600_000;
 const CLAWHUB_RISK_ACKNOWLEDGEMENT_ARG = "--acknowledge-clawhub-risk";
@@ -23,11 +25,11 @@ const ISOLATED_ENVIRONMENT_VARIABLES = new Set([
 const INSTALL_TARGETS = [
   {
     name: "ClawHub",
-    args: ["plugins", "install", "clawhub:openclaw-wechat"],
+    args: ["plugins", "install", REGISTRY_INSTALL_SPECS.clawhub],
   },
   {
     name: "npm",
-    args: ["plugins", "install", "npm:openclaw-weixin", "--force"],
+    args: ["plugins", "install", REGISTRY_INSTALL_SPECS.npm, "--force"],
   },
 ];
 

@@ -34,7 +34,8 @@ describe("npm package README preparation", () => {
     },
     {
       label: "prompt",
-      transform: (markdown) => markdown.replace(/(clawhub:openclaw-wechat)(.*)(npm:openclaw-weixin)/u, "$3$2$1"),
+      transform: (markdown) =>
+        markdown.replace(/(clawhub:@newfuture\/openclaw-wechat)(.*)(npm:openclaw-weixin)/u, "$3$2$1"),
       expected: "expected clawhub prompt source first, found npm",
     },
   ])("rejects npm-first source $label", async ({ transform, expected }) => {
