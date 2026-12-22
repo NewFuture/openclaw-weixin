@@ -198,6 +198,15 @@ only when account-scoped context selects exactly one account; missing or
 ambiguous context fails. Context tokens are sensitive: never copy them between
 accounts or put them in job configuration.
 
+### Outbound voice (voice bubbles)
+
+Outbound media is routed by MIME type: `video/*` → video, `image/*` → image,
+every other type including `audio/*` → **file attachment**. Sending audio today
+gives a downloadable, playable file attachment, not the native green WeChat voice
+bubble — the `VOICE` protocol type exists, but the outbound path does not render
+in the WeChat client. See the
+[guide](https://openclaw-weixin.newfuture.cc/en/guide.html#outbound-voice-voice-bubbles-actual-behavior).
+
 ## Documentation and support
 
 - [Detailed guide](https://openclaw-weixin.newfuture.cc/en/guide.html): install behavior, optional settings, proactive-send constraints, uninstall, and troubleshooting
