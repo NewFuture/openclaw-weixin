@@ -178,6 +178,13 @@ openclaw channels login --channel openclaw-weixin --account nezha
 `accountId` 时，只有恰好能从账号级上下文选出一个账号才会发送；缺失或歧义都会失败。
 context token 属于敏感数据，不要跨账号复制或写入任务配置。
 
+### 出站语音（语音条）
+
+出站媒体按 MIME 类型路由：`video/*` → 视频，`image/*` → 图片，其他类型（包括
+`audio/*`）→ **文件附件**。发送音频目前得到的是可下载、可播放的文件附件，不是微信
+原生的绿色语音气泡——底层虽有 `VOICE` 协议类型，但出站路径在微信客户端不渲染。
+详见[详细指南](https://openclaw-weixin.newfuture.cc/guide.html#出站语音语音条的实际行为)。
+
 ## 文档与支持
 
 - [详细指南](https://openclaw-weixin.newfuture.cc/guide.html)：安装行为、可选配置、主动发送限制、卸载和故障排查

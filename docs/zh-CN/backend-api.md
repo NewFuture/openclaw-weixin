@@ -313,6 +313,11 @@ Content-Type: application/json
 | `tool_call_start_item` | `{ tool_name?: string; tool_call_id?: string }?` | 工具调用信息 |
 | `tool_call_result_item` | `{ tool_name?: string; tool_call_id?: string; status?: string }?` | 工具完成信息 |
 
+> [!NOTE]
+> 上表描述的是**协议字段**，不代表出站能力。`VOICE` 条目目前只有入站路径可用；
+> 出站语音气泡（`media_type=4` + `type=3`）在微信客户端不渲染，详见
+> [详细指南的出站语音说明](https://openclaw-weixin.newfuture.cc/guide.html#出站语音语音条的实际行为)。
+
 ### 嵌套条目结构
 
 | 结构 | 字段 |
