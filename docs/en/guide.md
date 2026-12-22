@@ -181,6 +181,36 @@ stores the token under the receiving account.
 Context tokens are sensitive: never copy them between accounts, put them in job
 configuration, or share their state files.
 
+## Outbound voice (voice bubbles): actual behavior
+
+Outbound media is routed by file MIME type:
+
+- `video/*` → video message
+- `image/*` → image message
+- every other type, including `audio/*` → **file attachment**
+
+So sending audio today produces a downloadable, playable file attachment — not the
+native green WeChat voice bubble.
+
+The wire protocol does define `UploadMediaType.VOICE = 4` and
+`MessageItemType.VOICE = 3`, but this plugin exposes no public `sendVoice` helper
+and the SDK implements no outbound voice path. Calling the backend directly —
+uploading with `media_type=4` and sending a `type=3` `voice_item` — returns
+success with a `message_id`, yet the WeChat client usually renders **no bubble at
+all**. This is a WeChat backend-side limitation; there is currently no working
+outbound voice option.
+
+Therefore:
+
+- To let a recipient actually hear audio, send an audio file attachment. That is
+  the only reliable path today.
+- Do not read "the protocol has a `VOICE` type" as "native voice bubbles are
+  supported".
+- Treat **client-side rendering** as the delivery signal for media messages: an
+  HTTP 200 or `ret = 0` only means the request was accepted, not that the
+  recipient sees anything. Verify both the business return code and the actual
+  client display.
+
 ## Uninstall
 
 > [!WARNING]
