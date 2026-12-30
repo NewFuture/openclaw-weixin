@@ -6,7 +6,7 @@ const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta
 const validateJob = workflow.slice(workflow.indexOf("\n  validate:\n"), workflow.indexOf("\n  gate:\n"));
 const [matrix, steps] = validateJob.split("\n    steps:\n");
 const matrixRows = matrix.split("\n          - ").slice(1);
-const lockedHost = "2026.12.10";
+const lockedHost = "2026.12.21";
 
 describe("OpenClaw CI compatibility matrix", () => {
   it.each([
