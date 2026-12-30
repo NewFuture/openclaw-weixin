@@ -197,7 +197,10 @@ The wire protocol does define `UploadMediaType.VOICE = 4` and
 and the SDK implements no outbound voice path. Calling the backend directly —
 uploading with `media_type=4` and sending a `type=3` `voice_item` — returns
 success with a `message_id`, yet the WeChat client usually renders **no bubble at
-all**. This is a WeChat backend-side limitation; there is currently no working
+all**. The reproduction only shows that the request is accepted and nothing is
+rendered; it does not establish whether the drop happens in the WeChat backend
+or in client rendering. Treat this as an unsupported/unreliable platform path
+rather than a confirmed backend-side limitation; there is currently no working
 outbound voice option.
 
 Therefore:
