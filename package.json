@@ -80,7 +80,7 @@
     "@vitest/coverage-v8": "^5.0.0",
     "openclaw": "2026.12.10",
     "silk-wasm": "^3.7.1",
-    "tar": "8.1.7",
+    "tar": "8.2.2",
     "typescript": "^7.0.2",
     "vitest": "^5.0.0"
   },
