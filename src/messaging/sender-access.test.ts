@@ -353,6 +353,7 @@ describe("sender access host boundary", () => {
   });
 
   it("keeps command authorization distinct from direct-message admission on the installed host", async () => {
+    const { shouldComputeCommandAuthorized } = await import("openclaw/plugin-sdk/command-detection");
     const base = {
       accountId: "account-test",
       config: {},
@@ -407,7 +408,11 @@ describe("sender access host boundary", () => {
     await expect(listed("hello")).resolves.toEqual({ dropped: false, commandAuthorized: false });
     await expect(listed("/help")).resolves.toEqual({ dropped: false, commandAuthorized: true });
     await expect(listed("hello /status")).resolves.toEqual({ dropped: false, commandAuthorized: true });
-    await expect(listed("stop")).resolves.toEqual({ dropped: false, commandAuthorized: true });
+    await expect(listed("/stop")).resolves.toEqual({ dropped: false, commandAuthorized: true });
+    await expect(listed("stop")).resolves.toEqual({
+      dropped: false,
+      commandAuthorized: shouldComputeCommandAuthorized("stop", base.config),
+    });
     expect(unlisted).toEqual({ dropped: true, commandAuthorized: false });
     expect(emptyStore).toEqual({ dropped: true, commandAuthorized: false });
     expect(emptyStoreCommand).toEqual({ dropped: true, commandAuthorized: false });

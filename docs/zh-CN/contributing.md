@@ -15,7 +15,7 @@ Node.js 24.16.0 环境，以及当前 Node.js 26 运行时。
 
 ### OpenClaw 兼容矩阵
 
-最低支持宿主仍为 `2026.6.1`，锁文件 SDK 和构建元数据固定为 `2026.12.10`。CI 使用
+最低支持宿主仍为 `2026.6.1`，锁文件 SDK 和构建元数据固定为 `2026.12.21`。CI 使用
 以下明确组合，不对所有宿主、Node.js 版本和操作系统做全排列。兼容性目标使用 npm 的
 `x` 范围，每次运行自动选择该月份最新的稳定补丁版；锁文件 SDK 仍精确锁定。
 最低支持版本不变，不再作为独立 CI 目标。
@@ -26,7 +26,7 @@ Node.js 24.16.0 环境，以及当前 Node.js 26 运行时。
 | `2026.7.x`（7 月最新稳定补丁 / Node.js 22 下限） | `22.22.3` | Ubuntu | 兼容性 |
 | `2026.8.x`（8 月最新稳定补丁） | `24.15.0` | Ubuntu、Windows | 兼容性 |
 | `2026.9.x`（9 月最新稳定补丁） | `24.16.0` | Ubuntu | 兼容性 |
-| `2026.12.10`（锁文件 SDK） | `24.16.0` | Ubuntu、Windows | 完整 |
+| `2026.12.21`（锁文件 SDK） | `24.16.0` | Ubuntu、Windows | 完整 |
 | `2026.10.x`（10 月最新稳定补丁） | `26`（当前补丁版） | Ubuntu | 兼容性 |
 | `beta`（浮动 npm dist-tag） | `24`（当前补丁版） | Ubuntu | 兼容性 |
 
@@ -181,7 +181,7 @@ npm 兜底。ClawHub 转换器保留直接命令顺序，将暂存标题和包�
 
 ```shell
 npx --yes clawhub@0.23.3 package validate <clawpack-root>/package \
-  --out <report-output> --openclaw-version 2026.12.10 --json
+  --out <report-output> --openclaw-version 2026.12.21 --json
 npx --yes clawhub@0.23.3 package publish \
   <clawhub-output>/openclaw-wechat-<version>.tgz \
   --family code-plugin --owner newfuture --display-name WeChat \
