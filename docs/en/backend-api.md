@@ -324,6 +324,12 @@ The account namespace, 24-hour replay TTL and persisted key format are unchanged
 | `tool_call_start_item` | `{ tool_name?: string; tool_call_id?: string }?` | Tool invocation metadata |
 | `tool_call_result_item` | `{ tool_name?: string; tool_call_id?: string; status?: string }?` | Tool completion metadata |
 
+> [!NOTE]
+> This table describes **protocol fields**, not outbound capability. `VOICE` items
+> currently work only on the inbound path; an outbound voice bubble
+> (`media_type=4` + `type=3`) does not render in the WeChat client. See
+> [Outbound voice in the guide](https://openclaw-weixin.newfuture.cc/en/guide.html#outbound-voice-voice-bubbles-actual-behavior).
+
 ### Nested Item Structures
 
 | Structure | Fields |
