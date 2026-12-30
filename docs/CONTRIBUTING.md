@@ -45,8 +45,10 @@ all matches are deprecated. The installed version must match the resolved
 version. CI runs the npm install/update check, then
 `npm run typecheck` and `npm run build` against that host before the runtime
 smoke. The lifecycle and runtime checks receive the exact resolved version.
-The development SDK's `minimatch` security override applies only to the pinned
-host version. The package tooling's `tar` dependency is not forced on any host.
+The development SDK's `domutils`, `minimatch`, and `parse5` security overrides
+apply only to the pinned host version. They cover both SDK and nested HTML-parser
+dependencies without changing other compatibility hosts. The package tooling's
+`tar` dependency is not forced on any host.
 
 Dependency installation uses Node.js `24.16.0` for fixed targets and the current
 24.x patch for `2026.10.x` and `beta`, before switching to the runtime listed in
