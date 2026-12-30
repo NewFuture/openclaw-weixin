@@ -256,7 +256,15 @@ describe("WeixinReplyProgressSender", () => {
 
     expect(mockSendMessageItemWeixin).toHaveBeenCalledTimes(9);
     expect(mockLoggerWarn).toHaveBeenCalledWith(expect.stringContaining("tool progress disabled"));
-    emitToolEvent(sender, 9);
+    const lateEvent = {
+      get kind() {
+        return "tool";
+      },
+      phase: "start",
+    };
+    const readKind = vi.spyOn(lateEvent, "kind", "get");
+    sender.replyOptions.onItemEvent(lateEvent);
+    expect(readKind).not.toHaveBeenCalled();
     const next = createSender("run-2");
     emitToolEvent(next, 0);
     await next.finalize();
