@@ -138,9 +138,7 @@ export type WeixinInboundDedupeOptions = {
 };
 
 export type WeixinInboundClaimAttempt =
-  | { kind: "claimed" }
-  | { kind: "duplicate" }
-  | { kind: "inflight"; pending: Promise<boolean> };
+  { kind: "claimed" } | { kind: "duplicate" } | { kind: "inflight"; pending: Promise<boolean> };
 
 /**
  * Non-blocking claim attempt for admission lanes.

@@ -208,7 +208,7 @@ describe("getUpdates", () => {
     const parse = JSON.parse;
     const spy = vi
       .spyOn(JSON, "parse")
-      .mockImplementationOnce((text, reviver) => parse(text, (key, value) => reviver?.(key, value)));
+      .mockImplementationOnce((text, reviver) => parse(text, (key, value) => reviver?.(key, value, {})));
     try {
       await expect(getUpdates({ baseUrl: "https://api.example.com" })).rejects.toThrow(
         "getUpdates: JSON source context is required for numeric message IDs",

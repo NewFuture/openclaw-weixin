@@ -190,6 +190,18 @@ html[lang^="zh"] {
   text-align: center;
 }
 
+.docs-home .vp-doc p:has(> a[id]:only-child) {
+  height: 0;
+  margin: 0;
+}
+
+.docs-home .vp-doc p:has(> #agent-install) + h3 + p {
+  margin: 12px 0 16px;
+  color: var(--vp-c-text-2);
+  font-size: 1rem;
+  line-height: 1.65;
+}
+
 .docs-home .vp-doc p:has(> a[href="#agent-install"]):has(+ p > #agent-install) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -239,18 +251,6 @@ html[lang^="zh"] {
 .docs-home .vp-doc p:has(> a[href="#agent-install"]):has(+ p > #agent-install) > a:last-child:focus-visible {
   border-color: var(--docs-accent-border);
   background: var(--docs-accent-surface);
-}
-
-.docs-home .vp-doc p:has(> a[id]:only-child) {
-  height: 0;
-  margin: 0;
-}
-
-.docs-home .vp-doc p:has(> #agent-install) + h3 + p {
-  margin: 12px 0 16px;
-  color: var(--vp-c-text-2);
-  font-size: 1rem;
-  line-height: 1.65;
 }
 
 .docs-home div[class*="language-"] {
