@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createDeferred } from "../../test/helpers/deferred.js";
 import { weixinMessageToMsgContext } from "../messaging/inbound.js";
 import {
   buildWeixinInboundDedupeKey,
@@ -105,6 +106,89 @@ describe("HTTP error privacy", () => {
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toBe("privatePost 403");
     expect((error as Error).message).not.toContain(secretBody);
+  });
+});
+
+describe.each([
+  ["GET", apiGetFetch],
+  ["POST", apiPostFetch],
+] as const)("%s response deadlines", (_method, request) => {
+  const params = {
+    baseUrl: "https://api.example.com",
+    endpoint: "test",
+    label: "test",
+    body: "{}",
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("uses the original request deadline to abort a body after receiving headers", async () => {
+    const headers = createDeferred<Response>();
+    const body = createDeferred<string>();
+    const response = new Response();
+    const read = vi.spyOn(response, "text").mockReturnValue(body.promise);
+    let signal: AbortSignal | null | undefined;
+    mockFetch.mockImplementationOnce((_url, init: RequestInit) => {
+      signal = init.signal;
+      signal?.addEventListener("abort", () => body.reject(signal?.reason), { once: true });
+      return headers.promise;
+    });
+
+    const result = request({ ...params, timeoutMs: 15 }).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(signal?.aborted).toBe(false);
+    expect(read).not.toHaveBeenCalled();
+
+    headers.resolve(response);
+    await vi.advanceTimersByTimeAsync(4);
+    expect(read).toHaveBeenCalledOnce();
+    expect(signal?.aborted).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    body.resolve("{}");
+    expect(signal?.aborted).toBe(true);
+    expect(await result).toMatchObject({ name: "AbortError" });
+  });
+
+  it.each([15, undefined])("returns a complete body with timeout %s", async (timeoutMs) => {
+    const body = createDeferred<string>();
+    const response = new Response();
+    vi.spyOn(response, "text").mockReturnValue(body.promise);
+    mockFetch.mockResolvedValueOnce(response);
+
+    const result = request({ ...params, timeoutMs });
+    await vi.advanceTimersByTimeAsync(timeoutMs ? 10 : 20);
+    body.resolve("{}");
+    await expect(result).resolves.toBe("{}");
+    const signal = mockFetch.mock.calls[0]?.[1].signal;
+    await vi.advanceTimersByTimeAsync(15);
+    expect(signal?.aborted).toBe(timeoutMs ? false : undefined);
+  });
+
+  it("reports a non-2xx status without waiting for or leaking a body cleanup failure", async () => {
+    const cancelResult = createDeferred();
+    const cancel = vi.fn(() => cancelResult.promise);
+    const response = new Response(new ReadableStream({ cancel }), { status: 503 });
+    const read = vi.spyOn(response, "text");
+    mockFetch.mockResolvedValueOnce(response);
+
+    const rejection = vi.fn();
+    const result = request({ ...params, timeoutMs: 15 }).catch(rejection);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(rejection).toHaveBeenCalledExactlyOnceWith(new Error("test 503"));
+
+    cancelResult.reject(new Error("private-cancel-detail"));
+    await vi.advanceTimersByTimeAsync(0);
+    await result;
+    expect(logger.debug).toHaveBeenCalledWith("test: failed to discard response body: Error");
+    expect(JSON.stringify(vi.mocked(logger.debug).mock.calls)).not.toContain("private-cancel-detail");
   });
 });
 

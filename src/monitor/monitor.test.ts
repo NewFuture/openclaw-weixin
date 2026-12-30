@@ -47,6 +47,11 @@ vi.mock("../api/config-cache.js", () => ({
   },
 }));
 
+vi.mock("../auth/accounts.js", () => ({
+  loadConfigBotAgent: () => undefined,
+  loadConfigRouteTag: () => undefined,
+}));
+
 vi.mock("../messaging/process-message.js", () => ({
   processOneMessage: (message: WeixinMessage, deps: ProcessMessageDeps) => processOneMessageMock(message, deps),
 }));
@@ -219,6 +224,59 @@ describe("monitorWeixinProvider", () => {
 
     await expect(monitor).resolves.toBeUndefined();
     expect(getUpdatesMock.mock.calls[0]?.[0].abortSignal).toBe(abortController.signal);
+  });
+
+  it.each(["deadline", "stop"])("handles %s during a poll body read without advancing the cursor", async (exit) => {
+    vi.useFakeTimers();
+    const { getUpdates } = await vi.importActual<typeof import("../api/api.js")>("../api/api.js");
+    const abortController = new AbortController();
+    const body = createDeferred<string>();
+    const nextHeaders = createDeferred<Response>();
+    const stalledResponse = new Response();
+    const read = vi.spyOn(stalledResponse, "text").mockReturnValue(body.promise);
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ret: 0, get_updates_buf: "cursor-1", longpolling_timeout_ms: 15 })),
+      )
+      .mockImplementationOnce(async (_url, init) => {
+        const signal = init?.signal;
+        signal?.addEventListener("abort", () => body.reject(signal.reason), { once: true });
+        return stalledResponse;
+      })
+      .mockImplementationOnce(async (_url, init) => {
+        const signal = init?.signal;
+        signal?.addEventListener("abort", () => nextHeaders.reject(signal.reason), { once: true });
+        return nextHeaders.promise;
+      });
+    vi.stubGlobal("fetch", fetchMock);
+    getUpdatesMock.mockImplementation((opts) => getUpdates({ ...opts, baseUrl: "https://example.test" }));
+    const monitor = startMonitor(abortController, createChannelRuntimeHarness().channelRuntime);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(read).toHaveBeenCalledOnce();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(saveGetUpdatesBufMock).toHaveBeenCalledExactlyOnceWith("sync-buf", "cursor-1");
+
+      if (exit === "deadline") {
+        await vi.advanceTimersByTimeAsync(15);
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+        expect(getUpdatesMock.mock.calls[2]?.[0].get_updates_buf).toBe("cursor-1");
+      }
+
+      abortController.abort();
+      await expect(monitor).resolves.toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(exit === "deadline" ? 3 : 2);
+      expect(saveGetUpdatesBufMock.mock.calls.every(([, cursor]) => cursor === "cursor-1")).toBe(true);
+      expect(setContextTokenMock).not.toHaveBeenCalled();
+      expect(processOneMessageMock).not.toHaveBeenCalled();
+    } finally {
+      abortController.abort();
+      body.resolve("{}");
+      nextHeaders.resolve(new Response("{}"));
+      await monitor;
+      vi.unstubAllGlobals();
+    }
   });
 
   it("aborts immediately during the two-second retry delay", async () => {
