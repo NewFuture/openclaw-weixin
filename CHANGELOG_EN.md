@@ -8,6 +8,10 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Fixed
 
+- **Tool-call progress:** Stop sending progress for the current run after three
+  consecutive send failures, including queued events. Ordinary replies remain
+  independent. Empty successful HTTP responses to `sendMessage` still fail and
+  now produce a distinct, sanitized diagnostic code.
 - **ClawHub installation:** Install commands and `openclaw.install.clawhubSpec` in new ClawHub
   packages now use the publisher-qualified `clawhub:@newfuture/openclaw-wechat`. If the download
   returns HTTP 404 on older OpenClaw releases such as `2026.6.1` or `2026.6.35`, use
